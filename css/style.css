@@ -70,7 +70,7 @@ body.panels-hidden #look-controls:hover { opacity: 1; }
 
 #league-open { margin-top: 10px; width: 100%; background: #27d6c4; }
 #league-info { color: #ffe3ac; margin: 6px 0; font-size: 13px; }
-#venue, #player { box-sizing: border-box; width: 100%; padding: 7px; background: #15182e; border: 1px solid #626888; border-radius: 6px; color: #fff; }
+#release-mode, #venue, #player { box-sizing: border-box; width: 100%; padding: 7px; background: #15182e; border: 1px solid #626888; border-radius: 6px; color: #fff; }
 #backup, .restore { cursor: pointer; color: #27d6c4; background: transparent; font: bold 13px Arial; padding: 5px 6px 5px 0; }
 #restore { width: 1px; opacity: 0; }
 body.menu-open #bench, body.menu-open #overlay, body.menu-open #look-controls { display: none; }

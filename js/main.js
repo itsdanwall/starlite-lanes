@@ -83,7 +83,7 @@ function makeHand(side) {
   scene.add(g); scene.add(laser);
   g.visible = false;
   // tracked: a pose this frame. seen: when it last had one (s). motion: what the pose said about
-  // its own velocities, for Release.track. hold: trigger or grip, whichever is squeezed harder.
+  // its own velocities, for Release.track. hold: the active release control.
   // arm: where the hand is from the rig (world axes), and swing its velocity there (m/s; speed its size):
   // the arm's own motion, whatever the rig is doing.
   return { mesh: g, glove: glove, laser: laser, tracked: false, hasVelocity: false, seen: -Infinity, pos: [0, 0, 0], quat: [0, 0, 0, 1], rayFrom: [0, 0, 0], rayDir: [0, 0, -1],
@@ -294,7 +294,7 @@ function drawStats() {
   const tip = splitSettings && phase === "ready"
     ? "7-10 hook: release at 22½, cross 13. Clip the inside of the " + (hand === "left" ? "7." : "10.")
     : phase === "ready" && count > 0 && count < 10 ? Coach.spareTip(up, hand, settings.ball.cover) : null;
-  panels.stats.draw({ bowler: SEATS[seat].name, color: SEATS[seat].color, hand: hand, ballName: ballSpec.name, standingBoard: Calls.ownBoard(standingBoard, hand),
+  panels.stats.draw({ releaseMode:grip.mode, fitted:Number.isFinite(grip[hand]), bowler: SEATS[seat].name, color: SEATS[seat].color, hand: hand, ballName: ballSpec.name, standingBoard: Calls.ownBoard(standingBoard, hand),
     reading: v.reading || null, prev: v.prev || null, path: v.path || null, prevPath: v.prevPath || null, lane: sim.lane,
     call: v.call || "", callColor: v.callColor, pocket: v.pocket !== false, leave: v.leave || "", coach: v.coach || null, tip: tip });
   showBowler();
@@ -337,7 +337,34 @@ byId("clear-portrait").onclick = () => {
 const oilSize = sim.lane.units.length;
 const leagueSave = Autosave.slot(PROFILE, raw => League.decode(raw, oilSize));
 profile = leagueSave.load(profile);
-const saves = [leagueSave, careerSave, settingSave];
+// Controller fit belongs to the headset, independent of league and drill snapshots.
+const gripSave = Autosave.slot("starlite/grip", JSON.parse);
+const grip = gripSave.load({}) || {};
+const modes = [
+  {id:"trigger", name:"Index trigger", blurb:"Lift only your index finger by your ankle. Keep squeezing the handle comfortably."},
+  {id:"swing", name:"Swing", blurb:"Keep the trigger down through a low forward swing. The ball rolls off automatically. Lift your finger after the roll."},
+  {id:"classic", name:"Classic", blurb:"Either trigger or side grip holds the ball. Release both buttons to roll."}
+];
+if (!modes.some(m => m.id === grip.mode)) grip.mode = "trigger";
+function showGrip() {
+  byId("release-mode").value = grip.mode;
+  byId("release-tip").textContent = modes.find(m => m.id === grip.mode).blurb;
+}
+function setMode(mode) {
+  grip.mode = mode;
+  showGrip();
+  showSaveStatus(gripSave.write(grip));
+  drawStats();
+}
+function resetGrip() {
+  delete grip.right; delete grip.left;
+  showSaveStatus(gripSave.write(grip));
+  drawStats();
+}
+byId("release-mode").onchange = e => setMode(e.target.value);
+byId("reset-grip").onclick = resetGrip;
+showGrip();
+const saves = [leagueSave, careerSave, settingSave, gripSave];
 let savedAt = "";
 function saveNotice() {
   const issues = saves.map(s => s.status);
@@ -611,13 +638,15 @@ function pages() {
       ] : [{ text: "Finish a delivery and wait for the pins to reset to watch the last shot." }]),
         { button: "Watch 7-10", click: watchSplit }] },
     { title: "Help",
-      rows: [{ text:
-        "1   Wear the wrist strap and hold the handle securely. Squeeze the index trigger to pick up the ball. Leave the side grip button free.\n" +
-        "2   For a straight roll, keep your palm behind the ball and point your thumb sideways. Check that the gold rod runs across the lane.\n" +
-        "3   Swing back, then forward toward a lane arrow. As your hand passes your ankle, release the trigger. Keep holding the controller.\n" +
-        "4   Try a hook by turning your thumb toward the pins as if shaking hands. Watch the gold rod turn with you.\n" +
-        "Either trigger or grip holds the ball. If you squeeze both, release both buttons. For two hands, touch the ball with the other hand and hold its trigger.\n" +
-        "Thumbstick moves you. Click to face the pins. Game → Approach → Walk up moves you as you swing. A / X opens or closes this menu. B / Y shows oil." }] },
+      rows: [
+        {label:"Release", value:grip.mode, options:modes, pick:setMode},
+        {text:modes.find(m => m.id === grip.mode).blurb + "\n" +
+          "1   Wear the strap. Hold the handle securely. Take the ball with the index trigger.\n" +
+          "2   Rest your arm by your thigh. Hold still and tap B or Y to set straight. A pulse confirms the fit. The gold rod should run across the lane.\n" +
+          "3   Swing toward an arrow. Turn slightly from your straight grip for hook. For two hands, hold the other trigger against the ball.\n" +
+          "Wrist fit    Left " + (Number.isFinite(grip.left) ? "set" : "default") + "    ·    Right " + (Number.isFinite(grip.right) ? "set" : "default")},
+        {button:"Reset both wrists", click:resetGrip}
+      ], note:"Thumbstick moves you. Click to face the pins. A / X closes the menu. B / Y shows oil when empty-handed or changes the replay camera." },
   ];
   if (openSettings) {
     for (const i of [0,1,3]) tabs[i].rows = [{text:"League equipment and practice are on the League tab. Choose Free play there to customize the lane and ball."}, {button:"Back to league",click:()=>{panels.menu.tab=5;}}];
@@ -701,7 +730,7 @@ function readHands(frame, t) {
     h.gamepad = gp;
     h.trigger = gp.buttons[0] ? gp.buttons[0].value : 0;
     h.squeeze = gp.buttons[1] ? gp.buttons[1].value : 0;
-    h.hold = Math.max(h.trigger, h.squeeze);
+    h.hold = grip.mode === "classic" ? Math.max(h.trigger, h.squeeze) : h.trigger;
     h.stickX = gp.axes.length > 3 ? gp.axes[2] : 0; h.stickY = gp.axes.length > 3 ? gp.axes[3] : 0;
     h.stickClick = !!(gp.buttons[3] && gp.buttons[3].pressed);
     h.menuButton = !!(gp.buttons[4] && gp.buttons[4].pressed);
@@ -714,6 +743,7 @@ function readHands(frame, t) {
     h.pos[0] = vec.x; h.pos[1] = vec.y; h.pos[2] = vec.z;
     quat.set(o.x, o.y, o.z, o.w).premultiply(rig.quaternion);
     h.quat[0] = quat.x; h.quat[1] = quat.y; h.quat[2] = quat.z; h.quat[3] = quat.w;
+    if (Number.isFinite(grip[source.handedness])) Release.adjustGrip(h.quat, grip[source.handedness], h.quat);
     h.motion.emulated = !!pose.emulatedPosition;
     h.motion.linearVelocity = pose.linearVelocity ? toWorld(pose.linearVelocity, h.motion.linearVelocity) : null;
     h.motion.angularVelocity = pose.angularVelocity ? toWorld(pose.angularVelocity, h.motion.angularVelocity) : null;
@@ -833,6 +863,22 @@ const LOST = 2;                // s without a pose before the ball is put back
 // the ball would ride on up the far side of the arc.
 const TAKE = 0.6;
 
+function fitWrist(t) {
+  const h = hands[holder];
+  if (!h.tracked || h.motion.emulated || !h.hasVelocity || h.speed > 0.22 ||
+      hold.pending || h.hold < TAKE || t - hold.since < 0.25) return;
+  const delta = Release.neutralAngle(h.quat, holder);
+  if (delta === null) return;
+  const angle = (Number.isFinite(grip[holder]) ? grip[holder] : 0) + delta;
+  grip[holder] = Math.atan2(Math.sin(angle), Math.cos(angle));
+  Release.adjustGrip(h.quat, delta, h.quat);
+  Release.reset(tracker);
+  hold.since = t;
+  buzz(h, 0.8, 150);
+  showSaveStatus(gripSave.write(grip));
+  drawStats();
+}
+
 function updateHold(t) {
   if (!holder) {
     for (const side of ["right", "left"]) {
@@ -864,7 +910,13 @@ function updateHold(t) {
   }
 
   if (!hold.pending) {
-    if (h.hold >= Release.LET_GO) return;
+    if (grip.mode === "swing") {
+      if (h.hold < Release.LET_GO) { holder = null; return; }
+      if (!h.tracked || t - hold.since < 0.2 || !Release.ready(tracker, t) ||
+          !Release.swingBottom(tracker)) return;
+      camera.getWorldPosition(vec);
+      if (h.pos[1] > vec.y - 0.35) return;
+    } else if (h.hold >= Release.LET_GO) return;
     camera.getWorldPosition(vec);
     hold.pending = { t, twoHanded: t - lastSupport < 0.25, foul: settings.fouls && vec.z < -0.45,
       x: rig.position.x, z: rig.position.z, walkSpeed: approach.speed };
@@ -1143,6 +1195,7 @@ function frame(timeMs, xrFrame) {
     const h = hands[side];
     if (h.tracked && h.menuButton && !h.wasMenu) toggleMenu();
     if (h.tracked && h.oilButton && !h.wasOil && replay.active) replay.switchView();
+    else if (h.tracked && h.oilButton && !h.wasOil && holder) fitWrist(t);
     else if (h.tracked && h.oilButton && !h.wasOil) { settings.showOil = !settings.showOil; refreshOil(); save(); }
   }
   if (!replay.active) movePlayer(dt);

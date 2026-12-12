@@ -101,6 +101,43 @@ const Release = (function () {
     };
   }
 
+  // Rotate about the grip's local Y (forearm) only. This leaves wrist motion,
+  // inclination and the player's actual lane direction untouched.
+  function neutralAngle(q, hand) {
+    const a = axes(q, hand);
+    if (a.fingers[1] > -0.60) return null;
+    return Math.atan2(-a.roll[2], -a.palm[2]);
+  }
+
+  function adjustGrip(q, angle, out) {
+    const [x,y,z,w] = q, c = Math.cos(angle/2), s = Math.sin(angle/2);
+    out[0] = x*c - z*s; out[1] = y*c + w*s;
+    out[2] = z*c + x*s; out[3] = w*c - y*s;
+    return out;
+  }
+
+  // A held trigger arms one roll. Require an uninterrupted descending arc
+  // into the low point, with forward travel and a level or rising wrist.
+  function swingBottom(tracker) {
+    const samples = tracker.samples, last = samples.at(-1);
+    if (!last || last.emulated || last.settling) return false;
+    let drop = false;
+    for (let i = samples.length - 2; i >= 0; i--) {
+      const p = samples[i], dt = last.t - p.t;
+      if (dt > 0.32 || p.piece !== last.piece || p.emulated || p.drifted ||
+          samples[i+1].t - p.t > 0.04) break;
+      if (dt >= 0.075 && p.y - last.y >= 0.055 && p.z - last.z >= 0.19) {
+        drop = true;
+        break;
+      }
+    }
+    if (!drop) return false;
+    const fit = measure(tracker, last.t);
+    if (!fit) return false;
+    const [x,y,z] = fit.v;
+    return z < -1.45 && Math.abs(x) < -z * 0.65 && y >= z * 0.045 && y < -z * 0.38;
+  }
+
   function ballCenter(pos, quat, hand, out) {
     const palm = axes(quat, hand).palm;
     out[0] = pos[0] + HOLD * palm[0]; out[1] = pos[1] + HOLD * palm[1]; out[2] = pos[2] + HOLD * palm[2];
@@ -365,7 +402,7 @@ const Release = (function () {
     return out;
   }
 
-  return { LET_GO: LET_GO, WAIT: SPEED_WINDOW, ballCenter: ballCenter, createTracker: createTracker, track: track, reset: reset, ready: ready, compute: compute, spinAxis: spinAxis };
+  return { neutralAngle, adjustGrip, swingBottom, LET_GO: LET_GO, WAIT: SPEED_WINDOW, ballCenter: ballCenter, createTracker: createTracker, track: track, reset: reset, ready: ready, compute: compute, spinAxis: spinAxis };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = Release;

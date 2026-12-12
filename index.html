@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta name="build" content="e0a12b85f094cabf">
+<head><meta name="build" content="cb768f032f464d02">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Starlite Lanes — VR Bowling</title>
@@ -24,6 +24,19 @@
     <p id="league-info" aria-live="polite"></p>
     <small id="save-state" role="status"></small>
     <small id="offline"></small>
+    <details class="how" id="grip-panel">
+      <summary>Grip &amp; release</summary>
+      <label>Release mode
+        <select id="release-mode">
+          <option value="trigger">Index trigger</option>
+          <option value="swing">Swing · automatic</option>
+          <option value="classic">Classic · either button</option>
+        </select>
+      </label>
+      <p id="release-tip"></p>
+      <p>Hold the ball still by your thigh in your usual grip. Tap B or Y to set straight for that hand. The gold rod should point across the lane.</p>
+      <button id="reset-grip">Reset both wrists</button>
+    </details>
     <details class="how" id="timing-panel">
       <summary>Quest frame test</summary>
       <label><input type="checkbox" id="measure"> Record next VR session</label>
@@ -43,10 +56,10 @@
     </details>
     <details class="how">
       <summary>How to bowl</summary>
-      <p><b>1. Pick up.</b> Wear the wrist strap. Hold the handle securely and squeeze the index trigger. Leave the side grip button free.</p>
-      <p><b>2. Line up.</b> For a straight shot, put your palm behind the ball with your thumb sideways. The gold rod should run across the lane.</p>
-      <p><b>3. Roll.</b> Swing back, then forward. Release the trigger by your ankle while holding the controller. If you squeezed both buttons, release both.</p>
-      <p>For a hook, turn your thumb toward the pins like a handshake. For two hands, hold the other trigger with that hand on the ball.</p>
+      <p><b>1. Pick up.</b> Wear the wrist strap. Grip the handle securely and squeeze the index trigger.</p>
+      <p><b>2. Line up.</b> Set your straight grip with B or Y while holding the ball still by your side.</p>
+      <p><b>3. Roll.</b> Swing toward your arrow. Follow the instructions in Grip &amp; release. Keep holding the controller.</p>
+      <p>Turn your hand slightly from your straight position for hook. For two hands, hold the other trigger with that hand on the ball.</p>
       <p>The monitor on your left calls every shot (pocket, high, light, the leave) and coaches the next one: where to stand and where to look. One to four bowlers, left- or right-handed, ten frames or spare practice; A / X opens the menu.</p>
     </details>
   </div>

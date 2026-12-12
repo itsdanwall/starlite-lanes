@@ -248,9 +248,10 @@ export function createPanels(THREE) {
       c.fillStyle = GOLD; c.font = "700 32px " + FONT;
       c.fillText("First roll", TX, 100);
       const steps = [
-        ["Hold the index trigger", "Keep the side grip button free."],
-        ["Palm behind the ball", "Point the gold rod across the lane."],
-        ["Swing forward past your ankle", "Lift your index finger. Hold the handle."],
+        ["Hold the index trigger", "Keep a secure grip on the handle."],
+        [s.fitted ? "Straight grip set" : "Rest your arm by your thigh", s.fitted ? "Check the gold rod across the lane." : "Hold still. Tap B or Y to set straight."],
+        s.releaseMode === "swing" ? ["Swing low with the trigger held", "The ball rolls off automatically."] :
+          ["Swing forward past your ankle", s.releaseMode === "classic" ? "Release both buttons. Keep your grip." : "Lift only your index finger."],
       ];
       steps.forEach(([title, detail], i) => {
         const y = 152 + i * 92;
