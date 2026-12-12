@@ -343,6 +343,7 @@ const grip = gripSave.load({}) || {};
 const modes = [
   {id:"trigger", name:"Index trigger", blurb:"Lift only your index finger by your ankle. Keep squeezing the handle comfortably."},
   {id:"swing", name:"Swing", blurb:"Keep the trigger down through a low forward swing. The ball rolls off automatically. Lift your finger after the roll."},
+  {id:"roll", name:"Roll off", blurb:"Hold side grip plus B (right) or Y (left). Lift your thumb first, then ease off the side button. Keep hold of the handle."},
   {id:"classic", name:"Classic", blurb:"Either trigger or side grip holds the ball. Release both buttons to roll."}
 ];
 if (!modes.some(m => m.id === grip.mode)) grip.mode = "trigger";
@@ -641,12 +642,13 @@ function pages() {
       rows: [
         {label:"Release", value:grip.mode, options:modes, pick:setMode},
         {text:modes.find(m => m.id === grip.mode).blurb + "\n" +
-          "1   Wear the strap. Hold the handle securely. Take the ball with the index trigger.\n" +
-          "2   Rest your arm by your thigh. Hold still and tap B or Y to set straight. A pulse confirms the fit. The gold rod should run across the lane.\n" +
+          (grip.mode === "roll" ? "1   Wear the strap. A light tick marks thumb lift. Opening both at once cancels.\n" :
+          "1   Wear the strap. Hold the handle securely. Take the ball with the index trigger.\n") +
+          "2   Rest your arm by your thigh. Hold still and tap B or Y on the free hand to set straight. A pulse confirms the fit. The gold rod should run across the lane.\n" +
           "3   Swing toward an arrow. Turn slightly from your straight grip for hook. For two hands, hold the other trigger against the ball.\n" +
           "Wrist fit    Left " + (Number.isFinite(grip.left) ? "set" : "default") + "    ·    Right " + (Number.isFinite(grip.right) ? "set" : "default")},
         {button:"Reset both wrists", click:resetGrip}
-      ], note:"Thumbstick moves you. Click to face the pins. A / X closes the menu. B / Y shows oil when empty-handed or changes the replay camera." },
+      ], note:"Thumbstick moves you. Click to face the pins. A / X closes the menu. B / Y changes the replay camera. Outside Roll off it also shows oil when empty-handed." },
   ];
   if (openSettings) {
     for (const i of [0,1,3]) tabs[i].rows = [{text:"League equipment and practice are on the League tab. Choose Free play there to customize the lane and ball."}, {button:"Back to league",click:()=>{panels.menu.tab=5;}}];
@@ -730,7 +732,7 @@ function readHands(frame, t) {
     h.gamepad = gp;
     h.trigger = gp.buttons[0] ? gp.buttons[0].value : 0;
     h.squeeze = gp.buttons[1] ? gp.buttons[1].value : 0;
-    h.hold = grip.mode === "classic" ? Math.max(h.trigger, h.squeeze) : h.trigger;
+    h.hold = grip.mode === "roll" ? h.squeeze : grip.mode === "classic" ? Math.max(h.trigger, h.squeeze) : h.trigger;
     h.stickX = gp.axes.length > 3 ? gp.axes[2] : 0; h.stickY = gp.axes.length > 3 ? gp.axes[3] : 0;
     h.stickClick = !!(gp.buttons[3] && gp.buttons[3].pressed);
     h.menuButton = !!(gp.buttons[4] && gp.buttons[4].pressed);
@@ -883,7 +885,9 @@ function updateHold(t) {
   if (!holder) {
     for (const side of ["right", "left"]) {
       const h = hands[side];
-      if (h.tracked && h.hold > TAKE && !h.wasHold) {
+      const take = grip.mode === "roll" ? h.oilButton && !h.wasChord && !h.motion.emulated : !h.wasHold;
+      if (h.tracked && h.hold > TAKE && take) {
+        hold.stage = "thumb";
         holder = side; lastSupport = -10; hold.pending = null; hold.since = t;
         Release.reset(tracker);
         buzz(h, 0.6, 60);
@@ -902,15 +906,26 @@ function updateHold(t) {
     if (other.tracked && (other.trigger > 0.5 || other.squeeze > 0.5) &&
         Math.hypot(other.pos[0] - tmp[0], other.pos[1] - tmp[1], other.pos[2] - tmp[2]) < 0.27) lastSupport = t;
   } else if (t - h.seen > LOST) { holder = null; return; }
+  const rollingOff = grip.mode === "roll";
+  if (rollingOff && !hold.pending) {
+    const stage = Release.rollOff(hold.stage, h.oilButton, h.squeeze,
+      h.tracked && !h.motion.emulated && renderer.xr.getSession()?.visibilityState === "visible");
+    if (stage === "cancel") { holder = null; return; }
+    if (stage === "fingers" && hold.stage === "thumb") buzz(h, 0.32, 17);
+    hold.stage = stage;
+  }
   // The weight of the ball pulling through the swing: pulses ~10 a second, stronger the faster
   // the swing and the heavier the ball; nothing while the hand is still.
-  if (h.tracked && t >= hold.buzzAt && h.speed > 1) {
+  if ((!rollingOff || hold.stage === "thumb") && h.tracked && t >= hold.buzzAt && h.speed > 1) {
     buzz(h, 0.05 + 0.35 * Math.min(1, h.speed / 8) * ballSpec.mass / 7.26, 90);
     hold.buzzAt = t + 0.1;
   }
 
   if (!hold.pending) {
-    if (grip.mode === "swing") {
+    if (rollingOff) {
+      if (hold.stage !== "launch") return;
+      if (!Release.ready(tracker, t)) { holder = null; return; }
+    } else if (grip.mode === "swing") {
       if (h.hold < Release.LET_GO) { holder = null; return; }
       if (!h.tracked || t - hold.since < 0.2 || !Release.ready(tracker, t) ||
           !Release.swingBottom(tracker)) return;
@@ -1139,7 +1154,7 @@ function poseHands(dt) {
   for (const side of ["left", "right"]) {
     const h = hands[side];
     h.mesh.visible = h.tracked || side === holder;       // a hand holding the ball stays where it was last seen
-    h.glove.setHolding(side === holder);
+
     if (!h.tracked) { h.laser.visible = false; continue; }
     for (let k = 0; k < 3; k++) {
       const at = h.pos[k] - rig.position.getComponent(k);
@@ -1195,6 +1210,7 @@ function frame(timeMs, xrFrame) {
     const h = hands[side];
     if (h.tracked && h.menuButton && !h.wasMenu) toggleMenu();
     if (h.tracked && h.oilButton && !h.wasOil && replay.active) replay.switchView();
+    else if (grip.mode === "roll" && (!holder || side === holder)) continue;
     else if (h.tracked && h.oilButton && !h.wasOil && holder) fitWrist(t);
     else if (h.tracked && h.oilButton && !h.wasOil) { settings.showOil = !settings.showOil; refreshOil(); save(); }
   }
@@ -1229,6 +1245,9 @@ function frame(timeMs, xrFrame) {
     audio.rolling(0);                  // a ball taken off the lane mid-roll (a new game) stops rumbling
     posePins();
   }
+  for (const side of ["left","right"]) {
+    hands[side].glove.setHolding(side === holder, grip.mode === "roll" && hold.stage === "fingers");
+  }
   poseBall();
 
   // Which board the player's head is over, for the feedback screen. Redrawing it is a canvas pass
@@ -1241,6 +1260,7 @@ function frame(timeMs, xrFrame) {
 
   for (const side of ["left", "right"]) {
     const h = hands[side];
+    h.wasChord = h.squeeze > TAKE && h.oilButton;
     h.wasTrigger = h.trigger > 0.6; h.wasHold = h.hold > 0.6; h.wasStick = h.stickClick; h.wasMenu = h.menuButton; h.wasOil = h.oilButton;
   }
   alley.update(dt, renderer, replay.active);

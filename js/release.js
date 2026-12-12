@@ -144,6 +144,14 @@ const Release = (function () {
     return out;
   }
 
+  // Thumb and squeeze must part on separate tracked samples. A thumb lift
+  // alone never launches the ball. Replacing the thumb resets the sequence.
+  function rollOff(stage, thumbDown, squeeze, tracked) {
+    if (!tracked) return "cancel";
+    if (squeeze < LET_GO) return stage === "fingers" && !thumbDown ? "launch" : "cancel";
+    return thumbDown ? "thumb" : "fingers";
+  }
+
   function createTracker() { return { samples: [], piece: 0, found: -Infinity }; }
   function reset(tracker) { tracker.samples.length = 0; tracker.piece = 0; tracker.found = -Infinity; }
 
@@ -402,7 +410,7 @@ const Release = (function () {
     return out;
   }
 
-  return { neutralAngle, adjustGrip, swingBottom, LET_GO: LET_GO, WAIT: SPEED_WINDOW, ballCenter: ballCenter, createTracker: createTracker, track: track, reset: reset, ready: ready, compute: compute, spinAxis: spinAxis };
+  return { rollOff, neutralAngle, adjustGrip, swingBottom, LET_GO: LET_GO, WAIT: SPEED_WINDOW, ballCenter: ballCenter, createTracker: createTracker, track: track, reset: reset, ready: ready, compute: compute, spinAxis: spinAxis };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = Release;

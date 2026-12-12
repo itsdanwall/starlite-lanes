@@ -76,8 +76,13 @@ export function buildHand(THREE, side) {
   }
   // Thumb: from the side of the palm's heel across to its hole on the midline.
   const thumbBend = spot(-D.thumb + 0.06, -D.thumbHole - 0.1, 0.014);
-  limb(holding, spot(-0.16, -0.42, 0.012), thumbBend, 0.0105, THUMB);
-  limb(holding, thumbBend, spot(-D.thumb, 0, IN_HOLE), 0.0098, THUMB);
+  const closedThumb = createBatch(THREE), liftedThumb = createBatch(THREE);
+  const base = spot(-0.16, -0.42, 0.012);
+  limb(closedThumb, base, thumbBend, 0.0105, THUMB);
+  limb(closedThumb, thumbBend, spot(-D.thumb, 0, IN_HOLE), 0.0098, THUMB);
+  const high = spot(-.38, -.51, .023);
+  limb(liftedThumb, base, high, .0105, THUMB);
+  limb(liftedThumb, high, spot(-.55, -.42, .028), .0098, THUMB);
   forearm(holding, V(0.006, 0.055, 0));
 
   // ---- empty: an open hand, fingers a little curled toward the palm ----
@@ -94,8 +99,12 @@ export function buildHand(THREE, side) {
 
   const group = new THREE.Group(), gripping = new THREE.Group(), empty = new THREE.Group();
   holding.build(gripping); open.build(empty);
+  const [closed] = closedThumb.build(gripping), [lifted] = liftedThumb.build(gripping);
   group.add(gripping, empty);
   gripping.visible = false;
   if (side === "left") group.scale.x = -1;
-  return { mesh: group, setHolding: function (on) { gripping.visible = on; empty.visible = !on; } };
+  return { mesh: group, setHolding(on, thumbUp) {
+    gripping.visible = on; empty.visible = !on;
+    closed.visible = !thumbUp; lifted.visible = thumbUp;
+  } };
 }
