@@ -1400,19 +1400,32 @@ function startTiming(session) {
   });
 }
 
+function resetEnterButton() {
+  enterButton.disabled = false;
+  enterButton.textContent = "Enter VR";
+}
+
 async function enterVR() {
-  facePins();
-  stopReplay();
-  audio.unlock();
-  let session = null;
+  // A trigger can fire again before the browser finishes its permission prompt.
+  if (enterButton.disabled || renderer.xr.isPresenting) return;
+  enterButton.disabled = true;
+  enterButton.textContent = "Opening VR…";
+  vrNote.textContent = "";
+  let session = null, ended = false;
   try {
+    facePins();
+    stopReplay();
+    audio.unlock();
     session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "bounded-floor"] });
+    session.addEventListener("end", () => { ended = true; }, {once:true});
     renderer.xr.setReferenceSpaceType("local-floor");
     await renderer.xr.setSession(session);
+    if (ended) throw new Error("VR closed during setup. Try again.");
     if (byId("measure").checked) startTiming(session);
     document.body.classList.add("in-vr");
     camera.position.set(0, 0, 0); camera.rotation.set(0, 0, 0, "XYZ");       // the headset poses the camera from here on
     session.addEventListener("end", function () {
+      resetEnterButton();
       flushSaves();
       stopReplay();
       document.body.classList.remove("in-vr");
@@ -1428,8 +1441,15 @@ async function enterVR() {
       else audio.unlock();
     });
   } catch (e) {
-    if (session) session.end().catch(function () {});        // a session we could not set up must not hold the headset
-    vrNote.textContent = "Could not start VR: " + e.message;
+    // Release only a session this page acquired, before allowing another try.
+    if (session && !ended) {
+      try { await session.end(); } catch {}
+    }
+    resetEnterButton();
+    const busy = !session && (e.name === "InvalidStateError" || /already.*immersive/i.test(e.message));
+    vrNote.textContent = busy
+      ? "VR is already in use. Exit the other VR experience, close extra bowling tabs, then press Enter VR once. If this continues, quit and reopen Quest Browser."
+      : "Could not start VR: " + e.message;
   }
 }
 
