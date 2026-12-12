@@ -1,0 +1,83 @@
+/* Flat-screen chrome only; everything inside the headset is drawn in 3D. */
+html, body { margin: 0; height: 100%; background: #05060a; color: #f2efe6; font: 15px/1.45 Arial, Helvetica, sans-serif; overflow: hidden; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#view:active { cursor: grabbing; }
+
+#overlay {
+  position: fixed; left: 16px; top: 16px; width: 224px; padding: 14px 16px;
+  background: linear-gradient(#211b32f5, #0e1021f5); border: 1px solid #ffe4ad4a; border-radius: 14px;
+  box-shadow: 0 8px 28px #05051355; max-height: calc(100% - 64px); overflow: auto;
+}
+#overlay h1 { margin: 0; font: italic 900 30px Georgia, serif; color: #fff3d6; text-shadow: 0 0 18px #ff3d7f; }
+#overlay .tag { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin: 3px 0 10px; color: #c1bdcb; }
+#overlay .how p { margin: 8px 0; color: #c9cddb; font-size: 13.5px; }
+#overlay .how summary { margin-top: 8px; color: #27d6c4; font-size: 13.5px; cursor: pointer; }   /* closed by default: the overlay stays clear of the monitor */
+#vr-note { margin: 8px 0 0; color: #c1bdcb; font-size: 12px; min-height: 1em; }
+
+button {
+  font: 700 15px Arial, Helvetica, sans-serif; color: #161200; background: #ffd23d;
+  border: 0; border-radius: 10px; padding: 11px 16px; cursor: pointer;
+}
+button:disabled { background: #343249; color: #c1bdcb; cursor: default; }
+#enter-vr { width: 100%; font-size: 15px; padding: 10px; }
+
+#bench {
+  position: fixed; right: 16px; top: 16px; width: 224px; padding: 14px 16px;
+  background: linear-gradient(#211b32f5, #0e1021f5); border: 1px solid #ffe4ad4a; border-radius: 14px;
+  box-shadow: 0 8px 28px #05051355; max-height: calc(100% - 64px); overflow: auto;
+}
+#bench label { display: block; margin-bottom: 6px; color: #c1bdcb; font-size: 13px; }
+#bench output { float: right; color: #f2efe6; font-weight: 700; }
+#bench input { width: 100%; margin: 3px 0 0; accent-color: #27d6c4; }
+#bench .row { display: flex; gap: 8px; margin-top: 6px; }
+#bench .who { font-weight: 700; margin-bottom: 8px; }
+#bench .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+#bench .presets button { background: #161b33; color: #f2efe6; border: 1px solid #2c3563; padding: 6px 4px; font-size: 12.5px; }
+#bench .presets button:hover { border-color: #27d6c4; }
+#bench .aim { margin: 2px 0 4px; color: #27d6c4; font-size: 13px; font-weight: 700; }
+#bench .keys { margin: 10px 0 0; color: #c1bdcb; font-size: 11.5px; line-height: 1.4; }
+#bench #coach-line { background: #ff3d7f; color: #fff; }
+#bench .row button { flex: 1; padding: 10px 3px; font-size: 12px; }
+#bench #open-menu { background: #27d6c4; }
+@media (max-height: 640px) { #bench .keys { display: none; } }
+
+body.in-vr #overlay, body.in-vr #bench { display: none; }
+
+#replay-controls, body.replaying #overlay, body.replaying #bench { display: none; }
+body.replaying:not(.in-vr) #replay-controls {
+  display: flex; position: fixed; left: 50%; bottom: 3%; transform: translateX(-50%); gap: 10px;
+}
+#view-switch { background: #27d6c4; }
+
+#look-controls {
+  position: fixed; left: 16px; bottom: 16px; display: flex; gap: 8px; align-items: center;
+  font-size: 12px; background: #100f20e6; padding: 6px 12px 6px 6px; border-radius: 12px;
+}
+#look-controls button { font-size: 12px; background: #38334b; color: #fff3d6; padding: 9px; }
+#look-controls #watch-strike { color: #141527; background: #ffd27a; font-weight: 700; }
+#look-controls button:hover { background: #525070; }
+body.panels-hidden #overlay, body.panels-hidden #bench, body.panels-hidden #look-controls span,
+body.in-vr #look-controls, body.replaying #look-controls { display: none; }
+body.panels-hidden #look-controls { padding: 4px; opacity: 0.55; }
+body.panels-hidden #look-controls:hover { opacity: 1; }
+@media (max-width: 570px) {
+  #overlay, #bench { width: calc(50vw - 34px); padding: 9px; top: 8px; max-height: calc(100% - 98px); }
+  #overlay { left: 8px; }
+  #bench { right: 8px; }
+  #overlay h1 { font-size: 21px; }
+  #bench .keys, #look-controls span { display: none; }
+}
+
+#league-open { margin-top: 10px; width: 100%; background: #27d6c4; }
+#league-info { color: #ffe3ac; margin: 6px 0; font-size: 13px; }
+#venue, #player { box-sizing: border-box; width: 100%; padding: 7px; background: #15182e; border: 1px solid #626888; border-radius: 6px; color: #fff; }
+#backup, .restore { cursor: pointer; color: #27d6c4; background: transparent; font: bold 13px Arial; padding: 5px 6px 5px 0; }
+#restore { width: 1px; opacity: 0; }
+body.menu-open #bench, body.menu-open #overlay, body.menu-open #look-controls { display: none; }
+#close-menu { display:none; }
+body.menu-open:not(.in-vr) #close-menu { display:block; position:fixed; bottom:10px; left:14px; }
+#offline { color:#b3bfd6; font-size:12px; }
+#portrait { width:100%; }
+#clear-portrait { padding:4px; font-size:12px; background:#303854; color:white; }
+#save-state:not(:empty) { display:block; margin:4px 0 8px; color:#62e1cd; }
+#save-state[data-warning="true"] { color:#ffd05a; }

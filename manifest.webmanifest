@@ -1,0 +1,10 @@
+{
+  "name": "Starlite Lanes",
+  "short_name": "Starlite",
+  "display": "standalone",
+  "start_url": "./index.html",
+  "scope": "./",
+  "theme_color": "#15182e",
+  "background_color": "#05060a",
+  "icons": [{"src":"icon.svg","type":"image/svg+xml","sizes":"any"}]
+}

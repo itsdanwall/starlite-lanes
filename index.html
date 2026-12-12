@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta name="build" content="eccb73b27f167a2e">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Starlite Lanes — VR Bowling</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b0e1c'/%3E%3Ccircle cx='32' cy='34' r='20' fill='%2327d6c4'/%3E%3Ccircle cx='26' cy='26' r='3' fill='%230b0e1c'/%3E%3Ccircle cx='35' cy='24' r='3' fill='%230b0e1c'/%3E%3Ccircle cx='32' cy='34' r='3.4' fill='%230b0e1c'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <button id="close-menu">Close menu (M)</button>
+
+  <div id="overlay">
+    <h1>Starlite Lanes</h1>
+    <p class="tag">Tenpin bowling &nbsp; ✦ &nbsp; Meta Quest</p>
+    <button id="enter-vr" disabled>Checking for a headset…</button>
+    <p id="vr-note"></p>
+    <button id="league-open">League night</button>
+    <p id="league-info" aria-live="polite"></p>
+    <small id="save-state" role="status"></small>
+    <small id="offline"></small>
+    <details class="how" id="timing-panel">
+      <summary>Quest frame test</summary>
+      <label><input type="checkbox" id="measure"> Record next VR session</label>
+      <p>Warm up for 5 minutes, then bowl for 20. Exit VR to see results. The last three summaries stay on this device.</p>
+      <div id="timing-results"></div>
+      <button id="timing-download" hidden>Download timing JSON</button>
+    </details>
+    <select id="venue" aria-label="Bowling center"></select>
+    <details class="how">
+      <summary>Bowler &amp; league backup</summary>
+      <label>Bowler name <input id="player" maxlength="16" /></label>
+      <label>Scoreboard photo (device only)<input type="file" id="portrait" accept="image/png,image/jpeg,image/webp" /></label>
+      <button id="clear-portrait">Remove photo</button>
+      <p>League saves stay on this device. Back up before clearing browser data.</p>
+      <button id="backup">Export league</button>
+      <label class="restore">Restore league<input type="file" id="restore" accept=".json" /></label>
+    </details>
+    <details class="how">
+      <summary>How to bowl</summary>
+      <p><b>1. Pick up.</b> Wear the wrist strap. Hold the handle securely and squeeze the index trigger. Leave the side grip button free.</p>
+      <p><b>2. Line up.</b> For a straight shot, put your palm behind the ball with your thumb sideways. The gold rod should run across the lane.</p>
+      <p><b>3. Roll.</b> Swing back, then forward. Release the trigger by your ankle while holding the controller. If you squeezed both buttons, release both.</p>
+      <p>For a hook, turn your thumb toward the pins like a handshake. For two hands, hold the other trigger with that hand on the ball.</p>
+      <p>The monitor on your left calls every shot (pocket, high, light, the leave) and coaches the next one: where to stand and where to look. One to four bowlers, left- or right-handed, ten frames or spare practice; A / X opens the menu.</p>
+    </details>
+  </div>
+
+  <div id="look-controls">
+    <button type="button" id="watch-strike">Watch strike</button>
+    <button type="button" id="toggle-panels" aria-keyshortcuts="H">Hide panels (H)</button>
+    <button type="button" id="face-pins" hidden>Face pins (F)</button>
+    <span>Drag to look around</span>
+  </div>
+
+  <!-- Flat-screen controls: throw by numbers, for trying the physics without a headset. -->
+  <form id="bench" autocomplete="off">
+    <div class="who" id="bench-who"></div>
+    <div class="presets">
+      <button type="button" data-preset="stroker" title="Smooth and accurate: modest speed and revs">Stroker</button>
+      <button type="button" data-preset="cranker" title="Big revs, lots of hand round the ball">Cranker</button>
+      <button type="button" data-preset="two" title="Two-handed: highest revs, little tilt">Two-hand</button>
+      <button type="button" data-preset="straight" title="Barely hooks: the spare shot, or a beginner">Straight</button>
+    </div>
+    <label>Speed <output id="o-mph"></output><input id="i-mph" type="range" min="10" max="23" step="0.5" value="17" /></label>
+    <label>Revs <output id="o-rpm"></output><input id="i-rpm" type="range" min="0" max="600" step="10" value="350" /></label>
+    <label>Rotation <output id="o-rot"></output><input id="i-rot" type="range" min="-45" max="90" step="5" value="50" /></label>
+    <label>Tilt <output id="o-tilt"></output><input id="i-tilt" type="range" min="0" max="35" step="1" value="12" /></label>
+    <label>Laydown board <output id="o-board"></output><input id="i-board" type="range" min="1" max="39" step="0.5" value="26" /></label>
+    <label>Angle out <output id="o-angle"></output><input id="i-angle" type="range" min="-3" max="7" step="0.1" value="2.9" /></label>
+    <p class="aim" id="bench-aim"></p>
+    <div class="row">
+      <button id="throw" type="button">Throw (Enter)</button>
+      <button id="coach-line" type="button" title="Set the line the coach on the monitor asked for">Coach's line (C)</button>
+    </div>
+    <div class="row">
+      <button id="replay" type="button" disabled>Replay (R)</button>
+      <button id="open-menu" type="button">Menu (M)</button>
+    </div>
+    <p class="keys">Boards count from your own outside gutter; the pocket is 17½. Angle out: degrees toward that gutter. Keys: Enter throw · C coach's line · M menu · N new game · arrows walk.</p>
+  </form>
+
+  <script src="js/lanespec.js"></script>
+  <script src="js/rigid.js"></script>
+  <script src="js/oil.js"></script>
+  <script src="js/balls.js"></script>
+  <div id="replay-controls"><button id="view-switch">Switch view (V)</button> <button id="exit-replay">Exit (R)</button></div>
+  <script src="js/replay.js"></script>
+  <script src="js/deck-contacts.js"></script>
+  <script src="js/sim.js"></script>
+  <script src="js/timing.js"></script>
+  <script src="js/scoring.js"></script>
+  <script src="js/calls.js"></script>
+  <script src="js/coach.js"></script>
+  <script src="js/autosave.js"></script>
+  <script src="js/league.js"></script>
+  <script src="js/match.js"></script>
+  <script src="js/stats.js"></script>
+  <script src="js/release.js"></script>
+  <script src="js/approach.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
