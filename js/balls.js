@@ -197,9 +197,20 @@ const Balls = (function () {
       a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
   }
 
+  // Body frame -> WebXR grip frame. Aim the drilling normal towards the
+  // palm, then rotate about that normal until both holes point down -Y.
+  // The sign of the right-hand frame is immaterial as long as it stays
+  // continuous from the held ball to the first simulated substep.
+  function gripFrame(grip,hand) {
+    const palm=orientation({spinAxis:grip.palm},hand==="left"?-1:1,0,0);
+    const f=rotate(palm,grip.fingers);
+    const half=.5*Math.atan2(f[2],-f[1]);
+    return multiply([Math.sin(half),0,0,Math.cos(half)],palm);
+  }
+
   return {
     WEIGHTS: WEIGHTS, COVERS: COVERS, SURFACES: SURFACES, CORES: CORES, LAYOUTS: LAYOUTS, SIDE_WEIGHTS: SIDE_WEIGHTS,
-    DEFAULT: DEFAULT, DRILLING: DRILLING, build: build, orientation: orientation,
+    rotate, multiply, gripFrame, DEFAULT: DEFAULT, DRILLING: DRILLING, build: build, orientation: orientation,
   };
 })();
 

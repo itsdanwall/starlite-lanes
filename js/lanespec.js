@@ -25,6 +25,13 @@ const LaneSpec = (function () {
   const WIDTH = 41.5 * INCH;
   const BOARD_WIDTH = WIDTH / BOARDS;
   const HALF_WIDTH = WIDTH / 2;
+  const GUTTER_WIDTH = 9.25 * INCH, GUTTER_DEPTH = 1.875 * INCH;
+  // Shared cross section for the displayed channel and its contact check.
+  // Coordinates are relative to the centre of the trough.
+  const GUTTER_PROFILE = Array.from({length:17},(_,i)=>{
+    const t=(i-8)/8;
+    return [t*GUTTER_WIDTH/2,-GUTTER_DEPTH*Math.sqrt(1-t*t)];
+  });
 
   const HEAD_PIN_Z = -60 * FOOT;
   const PIN_SPACING = 12 * INCH;
@@ -61,8 +68,7 @@ const LaneSpec = (function () {
     APPROACH_LENGTH: 15 * FOOT,
     HEAD_PIN_Z: HEAD_PIN_Z, DECK_END_Z: DECK_END_Z,
     DECK_START_Z: HEAD_PIN_Z + 15 * INCH,     // where the round gutters give way to the flat ones
-    GUTTER_WIDTH: 9.25 * INCH,
-    GUTTER_DEPTH: 1.875 * INCH,
+    GUTTER_WIDTH, GUTTER_DEPTH, GUTTER_PROFILE,
     FLAT_GUTTER_DEPTH: 3.5 * INCH,
     KICKBACK_X: 60.125 / 2 * INCH,            // inner face of each kickback plate (60 1/8 in apart)
     PIT_DEPTH: 4.5 * INCH,

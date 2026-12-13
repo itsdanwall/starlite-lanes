@@ -2,6 +2,32 @@
 // at the next tick after contact. At quarter speed that last fraction of a
 // tick is visible. Only move the copies here, never the simulation or clip.
 const DeckContacts = (function () {
+  // A frame can lie between initial contact and the solver's next 720 Hz
+  // step. Project only the displayed centre out of the wood or the drawn
+  // trough. The measured trajectory and oil samples retain their raw data.
+  function laneHeight(spec,x,y,z) {
+    const r=spec.BALL_RADIUS;
+    if(y>=r || z<=spec.DECK_START_Z-r)return y;
+    const edge=Math.abs(x)-spec.HALF_WIDTH;
+    if(z>=0 || edge<=0)return r;
+    if(edge>=spec.GUTTER_WIDTH)return y;
+    // In a cross section at the end of the round gutter the sphere
+    // presents a smaller circle. Keep the last edge under it until clear.
+    const dz=Math.max(0,spec.DECK_START_Z-z);
+    const rr=Math.max(0,r*r-dz*dz);
+    let top=Math.max(y,Math.sqrt(Math.max(0,r*r-z*z)));
+    const profile=spec.GUTTER_PROFILE,at=edge-spec.GUTTER_WIDTH/2;
+    for(let i=1;i<profile.length;i++){
+      const a=profile[i-1],b=profile[i],slope=(b[1]-a[1])/(b[0]-a[0]);
+      // Maximize the profile height plus the downward radius over each
+      // segment. The unconstrained maximum has the same tangent as the ball.
+      const u=Math.max(a[0],Math.min(b[0],at+slope*Math.sqrt(rr/(1+slope*slope))));
+      const height2=rr-(u-at)**2;
+      if(height2>=0)top=Math.max(top,a[1]+(u-a[0])*slope+Math.sqrt(height2));
+    }
+    return top;
+  }
+
   function create(spec, pin) {
     const tail = spec.DECK_END_Z, back = tail - spec.PIT_LENGTH;
     const stack = pin.spheres.map(s => ({ h: s.y + pin.comHeight, r: s.r }));
@@ -95,6 +121,8 @@ const DeckContacts = (function () {
     }
 
     function solve() {
+      const ball=bodies[10];
+      if(ball.active)ball.y=laneHeight(spec,ball.x,ball.y,ball.z);
       for (let pass = 0; pass < 9; pass++) {
         let change = 0;
         for (let i = 0; i < 10; i++) {
@@ -120,6 +148,6 @@ const DeckContacts = (function () {
     }
     return { set, solve };
   }
-  return { create };
+  return { create, laneHeight };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DeckContacts;

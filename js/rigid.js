@@ -701,7 +701,7 @@ const Rigid = (function () {
     }
   }
 
-  return { createWorld: createWorld, wake: wake, setMass: setMass, sphereCenter: sphereCenter };
+  return { applyImpulse, createWorld: createWorld, wake: wake, setMass: setMass, sphereCenter: sphereCenter };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = Rigid;

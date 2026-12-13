@@ -243,7 +243,14 @@ export function createPanels(THREE) {
         c.fillStyle = Math.abs(ahead) < 0.75 ? TEAL : GOLD; c.font = "700 22px " + FONT; c.fillText(off, TX + 250, 190 + 2 * 74 - 18);
       }
       c.fillStyle = DIM; c.font = "400 23px " + FONT;
-      fit(c, r.mph.toFixed(1) + " mph · " + Math.round(r.revs) + " rpm · rot " + Math.round(r.rotation) + "° · tilt " + Math.round(r.tilt) + "° · loft " + f1(r.loft) + " ft", TX, 404, TW);
+      fit(c, r.mph.toFixed(1) + " mph · " + Math.round(r.revs) + " rpm · rot " + Math.round(r.rotation) + "° · tilt " + Math.round(r.tilt) + "° · loft " + f1(r.loft) + " ft", TX, s.lift ? 389 : 404, TW);
+      if (s.lift) {
+        const lift = s.lift;
+        const lead = (lift.twoHanded ? "Two hands · " : "") + (lift.noThumb ? "No thumb" :
+          lift.thumbLead == null ? "Estimated lift" : "Thumb lead ≈ " + Math.round(lift.thumbLead*1000) + " ms");
+        c.fillStyle = TEAL; c.font = "700 21px " + FONT;
+        fit(c, lead + "   ·   " + Math.round(lift.carried*30/Math.PI) + " → " + Math.round(r.revs) + " rpm", TX, 417, TW);
+      }
     } else {
       c.fillStyle = GOLD; c.font = "700 32px " + FONT;
       c.fillText("First roll", TX, 100);
@@ -255,6 +262,7 @@ export function createPanels(THREE) {
         ["Hold the index trigger", "Keep a secure grip on the handle."],
         [s.fitted ? "Straight grip set" : "Rest your arm by your thigh", s.fitted ? "Check the gold rod across the lane." : "Hold still. Tap B or Y to set straight."],
         s.releaseMode === "swing" ? ["Swing low with the trigger held", "The ball rolls off automatically."] :
+        s.releaseMode === "fingers" ? ["Thumb stays out of the ball", "Lift the index finger at your ankle."] :
           ["Swing forward past your ankle", s.releaseMode === "classic" ? "Release both buttons. Keep your grip." : "Lift only your index finger."],
       ];
       steps.forEach(([title, detail], i) => {

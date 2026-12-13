@@ -20,10 +20,10 @@
  *   sim.rack(spotted?, exact?)    set fresh pins and clear any ball. spotted: boolean[10] by pin number - 1,
  *                                 to set only those pins (a spare to practise); all ten if omitted.
  *                                 exact: every pin dead on its spot at regulation weight (no scatter)
- *   sim.launch({ x,y,z, vx,vy,vz, wx,wy,wz, q? })
+ *   sim.launch({ x,y,z, vx,vy,vz, wx,wy,wz, q?, preservePose? })
  *                                 put the ball (geometric centre) in motion; begins a shot. q [x,y,z,w]:
  *                                 how the ball was turned in the hand, which it stays as near as its
- *                                 spin allows (see Balls.orientation); omitted, it starts unturned
+ *                                 spin allows (see Balls.orientation); omitted, it starts unturned. preservePose retains the supplied unit quaternion exactly.
  *   sim.step(seconds)             advance simulated time (internally fixed 1/720 s steps)
  *   sim.onStep(sim, stepCount)    optional observer after each fixed step
  *   sim.phase                     "idle" | "rolling" | "pinfall" | "settled"
@@ -35,6 +35,7 @@
  *   sim.clearDeadwood()           remove fallen pins; stand the survivors up where they are
  *   sim.ball                      rigid body of the ball, or null when none is in play
  *   sim.ballCenter(out)           geometric centre of the ball -> out[0..2]
+ *   sim.ballCenterVelocity(out)   velocity of that same point, in m/s
  *   sim.pins                      rigid bodies of the ten pins (enabled === false once removed)
  *   sim.pinBase(i, out)           world position of the centre of pin i's base
  *   sim.lane                      the Oil lane (for drawing the oil)
@@ -267,6 +268,20 @@ const BowlingSim = (function () {
     sim.oilLane = function (patternId) { sim.lane = OilLib.createLane(patternId); };
     sim.setTransition = function (k) { transition = k; };
 
+    // Call immediately before launch. The spare pins may be off spot and
+    // worn oil may have very different friction from a freshly laid pattern.
+    // A study gets its own copy of the lane and of every stationary pin.
+    sim.deliverySetup = function () {
+      return {
+        pattern: sim.lane.pattern.id, units: sim.lane.units.slice(), transition,
+        pins: pins.map(p => ({
+          enabled: p.enabled, px:p.px, py:p.py, pz:p.pz,
+          qx:p.qx, qy:p.qy, qz:p.qz, qw:p.qw, mass:p.mass,
+          I0:p.I0, I1:p.I1, I2:p.I2
+        }))
+      };
+    };
+
     sim.setBall = function (ball) {
       ballSpec = ball;
       if (ballBody) { ballBody.enabled = false; world.bodies.splice(world.bodies.indexOf(ballBody), 1); ballBody = null; }
@@ -288,6 +303,8 @@ const BowlingSim = (function () {
     };
 
     sim.launch = function (r) {
+      // A partial substep belongs to the previous delivery.
+      accumulator = 0;
       if (!ballBody) {
         const o = ballSpec.centerOffset;
         ballBody = world.addBody({
@@ -296,19 +313,25 @@ const BowlingSim = (function () {
       }
       const b = ballBody;
       b.enabled = true; b.staticOnly = false;
-      const q = BallsLib.orientation(ballSpec, r.wx, r.wy, r.wz, r.q);
+      const q = r.preservePose && r.q ? r.q : BallsLib.orientation(ballSpec, r.wx, r.wy, r.wz, r.q);
       b.qx = q[0]; b.qy = q[1]; b.qz = q[2]; b.qw = q[3];
       b.px = b.py = b.pz = 0;
       RigidLib.wake(b);
       // Body position is the centre of mass; the caller gave the geometric centre.
       b.px = r.x - b.sw[0]; b.py = r.y - b.sw[1]; b.pz = r.z - b.sw[2];
-      b.vx = r.vx; b.vy = r.vy; b.vz = r.vz; b.wx = r.wx; b.wy = r.wy; b.wz = r.wz;
+      // Likewise the launch velocity describes the moving geometric
+      // centre. Subtract omega × offset once to obtain the COM velocity.
+      b.wx = r.wx; b.wy = r.wy; b.wz = r.wz;
+      b.vx = r.vx - (b.wy*b.sw[2] - b.wz*b.sw[1]);
+      b.vy = r.vy - (b.wz*b.sw[0] - b.wx*b.sw[2]);
+      b.vz = r.vz - (b.wx*b.sw[1] - b.wy*b.sw[0]);
       RigidLib.wake(b);
       sim.ball = b;
       world.setRestitution("ball", "pin", PAIRS["ball|pin"].rest);
       OilLib.wipe(film);
 
       const shot = sim.shot = newShot();
+      shot.release = { x:r.x, y:r.y, z:r.z, vx:r.vx, vy:r.vy, vz:r.vz, clearance:r.y-ballSpec.radius };
       const vh = Math.hypot(r.vx, r.vz), w = Math.hypot(r.wx, r.wy, r.wz);
       shot.speed = Math.hypot(r.vx, r.vy, r.vz);
       shot.revs = w * 60 / (2 * Math.PI);
@@ -353,6 +376,15 @@ const BowlingSim = (function () {
       return out;
     };
 
+    const shellVelocity = [0,0,0];
+    sim.ballCenterVelocity = function(out){
+      const b=sim.ball,x=b.sw[0]-b.px,y=b.sw[1]-b.py,z=b.sw[2]-b.pz;
+      out[0]=b.vx+b.wy*z-b.wz*y;
+      out[1]=b.vy+b.wz*x-b.wx*z;
+      out[2]=b.vz+b.wx*y-b.wy*x;
+      return out;
+    };
+
     sim.pinBase = function (i, out) {
       const p = pins[i];
       out[0] = p.px - p.r01 * PIN.comHeight; out[1] = p.py - p.r11 * PIN.comHeight; out[2] = p.pz - p.r21 * PIN.comHeight;
@@ -370,8 +402,9 @@ const BowlingSim = (function () {
       if (!ballOnLane) return;
       // The lowest point of the ball, as a direction in the ball's own frame.
       const bx = -b.r10, by = -b.r11, bz = -b.r12;
+      sim.ballCenterVelocity(shellVelocity);
       ballMu = OilLib.contact(sim.lane, film, ballSpec.surface, center[0], center[2],
-        bx, by, bz, Math.hypot(b.vx, b.vz) * DT, transition, was ? lastTouch : null);
+        bx, by, bz, Math.hypot(shellVelocity[0], shellVelocity[2]) * DT, transition, was ? lastTouch : null);
       lastTouch[0] = bx; lastTouch[1] = by; lastTouch[2] = bz;
     }
 
@@ -387,7 +420,8 @@ const BowlingSim = (function () {
         }
         if (Math.abs(b.vx) > 0.01) prevVx = b.vx;
         if (stepCount % SAMPLE_EVERY === 0) {
-          const sx = b.vx + b.wz * R, sz = b.vz - b.wx * R;      // slip of the contact point: v + w x (0,-R,0)
+          sim.ballCenterVelocity(shellVelocity);
+          const sx = shellVelocity[0] + b.wz * R, sz = shellVelocity[2] - b.wx * R;      // slip of the contact point: v + w x (0,-R,0)
           shot.path.push({ x: x, z: z, slip: Math.hypot(sx, sz), mu: ballMu });
         }
       }
@@ -501,8 +535,16 @@ const BowlingSim = (function () {
       }
     };
 
-    sim.oilLane(opts.pattern || "house");
+    sim.oilLane(opts.setup?.pattern || opts.pattern || "house");
     sim.rack();
+    if (opts.setup) {
+      transition = opts.setup.transition;
+      sim.lane.units.set(opts.setup.units);
+      for (let i = 0; i < pins.length; i++) {
+        const p = Object.assign(pins[i], opts.setup.pins[i]);
+        RigidLib.setMass(p, p.mass, [p.I0, p.I1, p.I2]);
+      }
+    }
     return sim;
   }
 

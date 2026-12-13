@@ -19,6 +19,8 @@ import { createPanels } from "./view/panels.js";
 import { createAudio } from "./view/audio.js";
 import { createReplayScreen } from "./view/replay.js";
 import { buildHand } from "./view/hand.js";
+import { createStudy } from "./view/study-view.js";
+import { desktopControls } from "./view/desktop.js";
 
 // The pure modules are classic scripts loaded before this one; their namespaces are globals.
 const Spec = LaneSpec;
@@ -57,6 +59,8 @@ const alley = buildAlley(THREE);
 const panels = createPanels(THREE);
 const audio = createAudio();
 const scene = alley.scene;
+const coverMesh=scene.getObjectByName("ball");
+const shoulderRight=new THREE.Vector3();
 alley.scoreScreen.material.map = panels.score.texture;
 alley.statsScreen.material.map = panels.stats.texture;
 
@@ -108,14 +112,12 @@ const ROD_AXIS = new THREE.Vector3(0, 1, 0);       // a cylinder's length
 // How the ball is turned in each hand (in grip space): its grip under the palm, its finger holes
 // toward the fingers. Set by applyBall, since each ball is drilled for its own axis.
 const inHand = { right: new THREE.Quaternion(), left: new THREE.Quaternion() };
-function heldBallQuat(side, q, out) { return out.set(q[0], q[1], q[2], q[3]).multiply(inHand[side]); }
+function heldBallQuat(side,q,out,angle=0) {
+  return out.fromArray(Release.attitude(q,side,inHand[side].toArray(),angle));
+}
 function fitBallToHands(grip) {
-  const palm = new THREE.Vector3().fromArray(grip.palm), fingers = new THREE.Vector3().fromArray(grip.fingers);
-  const drilled = new THREE.Matrix4().makeBasis(palm, fingers, palm.clone().cross(fingers)).transpose();     // ball's frame -> grip's own
   for (const side of ["right", "left"]) {
-    // The middle of the palm is toward +x of the ball's centre in a right hand's grip space, -x in a left's; fingers -y.
-    const x = new THREE.Vector3(side === "right" ? 1 : -1, 0, 0), y = new THREE.Vector3(0, -1, 0);
-    inHand[side].setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)).multiply(drilled));
+    inHand[side].fromArray(Balls.gripFrame(grip,side));
   }
 }
 
@@ -225,28 +227,38 @@ let phase = "ready";
 let banner = "";
 let holder = null;                      // "left" | "right" while a hand holds the ball
 let lastSupport = -10;                  // when the other hand was last on the ball
+let lastVRDelivery=null,queuedShot=null;
 let shotFoul = false;
 let machine = null;                     // pinsetter timeline, see startMachine()
 let menuOpen = false;
+let timingAfterMenu = false;
 let standingBoard = 20;
 const tracker = Release.createTracker();
 const approach = Approach.create(settings.tempo);
 let walkedFrom = null;                  // the rig's position when the walk-up under way (or just finished) began
 let blink = null;                       // { t, move }: the view dipping to black while move() shifts the player
 const keys = {};                        // keyboard keys currently down, by KeyboardEvent.key
+const ballVelocity = [0,0,0];
 const tmp = [0, 0, 0], quat = new THREE.Quaternion(), vec = new THREE.Vector3(), vec2 = new THREE.Vector3();   // scratch
 
 let ballLookKey = null;                 // the choice the ball in the alley was last painted for
+function paintCover(ball) {
+  const key = JSON.stringify(ball.choice);
+  if (key===ballLookKey) return false;
+  ballLookKey=key;
+  const grit=Balls.SURFACES.find(s=>s.id===ball.choice.surface).grit;
+  alley.setBallLook(ball.look,{grit,axis:ball.spinAxis,grip:ball.grip});
+  return true;
+}
 function applyBall() {
+  cancelQueuedShot();
   ballSpec = Balls.build(settings.ball);
   sim.setBall(ballSpec);
   // Painting the ball is a 1024x512 per-pixel pass and a texture upload (~0.1 s on a desktop):
   // only when the ball actually changes, never on every turn of the pinsetter.
-  const key = JSON.stringify(ballSpec.choice);
-  if (key !== ballLookKey) {
-    ballLookKey = key;
-    alley.setBallLook(ballSpec.look, { grit: Balls.SURFACES.find(function (s) { return s.id === ballSpec.choice.surface; }).grit, axis: ballSpec.spinAxis, grip: ballSpec.grip });
+  if (paintCover(ballSpec)) {
     fitBallToHands(ballSpec.grip);
+    desktop.ball(ballSpec.look,alley.cover);
   }
   drawStats();
 }
@@ -295,13 +307,15 @@ function drawStats() {
     ? "7-10 hook: release at 22½, cross 13. Clip the inside of the " + (hand === "left" ? "7." : "10.")
     : phase === "ready" && count > 0 && count < 10 ? Coach.spareTip(up, hand, settings.ball.cover) : null;
   panels.stats.draw({ releaseMode:grip.mode, fitted:Number.isFinite(grip[hand]), bowler: SEATS[seat].name, color: SEATS[seat].color, hand: hand, ballName: ballSpec.name, standingBoard: Calls.ownBoard(standingBoard, hand),
-    reading: v.reading || null, prev: v.prev || null, path: v.path || null, prevPath: v.prevPath || null, lane: sim.lane,
+    lift:v.lift, reading: v.reading || null, prev: v.prev || null, path: v.path || null, prevPath: v.prevPath || null, lane: sim.lane,
     call: v.call || "", callColor: v.callColor, pocket: v.pocket !== false, leave: v.leave || "", coach: v.coach || null, tip: tip });
   showBowler();
 }
 
 const PROFILE = "starlite/league-v1";
 const byId = id => document.getElementById(id);
+const desktop=desktopControls(THREE,{panels,alley,camera,canvas,venue,
+  canInspect:()=>!study.active&&!renderer.xr.isPresenting&&!menuOpen&&!replay.active});
 let profile = League.create(), openSettings = null, warning = "", leagueLabel = "";
 // A local, optional player picture. Only the cropped thumbnail stays on this device.
 const portraitKey = "starlite/portrait";
@@ -339,12 +353,15 @@ const leagueSave = Autosave.slot(PROFILE, raw => League.decode(raw, oilSize));
 profile = leagueSave.load(profile);
 // Controller fit belongs to the headset, independent of league and drill snapshots.
 const gripSave = Autosave.slot("starlite/grip", JSON.parse);
-const grip = gripSave.load({}) || {};
+const savedFit = gripSave.load({});
+const grip = savedFit && typeof savedFit==="object" && !Array.isArray(savedFit) ? savedFit : {};
+const mounts={left:Release.mount(grip,"left"),right:Release.mount(grip,"right")};
 const modes = [
   {id:"trigger", name:"Index trigger", blurb:"Lift only your index finger by your ankle. Keep squeezing the handle comfortably."},
   {id:"swing", name:"Swing", blurb:"Keep the trigger down through a low forward swing. The ball rolls off automatically. Lift your finger after the roll."},
-  {id:"roll", name:"Roll off", blurb:"Hold side grip plus B (right) or Y (left). Lift your thumb first, then ease off the side button. Keep hold of the handle."},
-  {id:"classic", name:"Classic", blurb:"Either trigger or side grip holds the ball. Release both buttons to roll."}
+  {id:"roll", name:"Roll off", blurb:"Hold side grip plus B (right) or Y (left). Lift your thumb first, then ease off the side button. The gap changes spin. Keep hold of the handle."},
+  {id:"classic", name:"Classic", blurb:"Either trigger or side grip holds the ball. Release both buttons to roll."},
+  {id:"fingers", name:"No thumb", blurb:"Use the index trigger. The thumb starts outside the ball and only the fingers add lift. Keep holding the handle."}
 ];
 if (!modes.some(m => m.id === grip.mode)) grip.mode = "trigger";
 function showGrip() {
@@ -359,6 +376,8 @@ function setMode(mode) {
 }
 function resetGrip() {
   delete grip.right; delete grip.left;
+  delete grip.rightFit; delete grip.leftFit;
+  mounts.left=mounts.right=null;
   showSaveStatus(gripSave.write(grip));
   drawStats();
 }
@@ -644,7 +663,7 @@ function pages() {
         {text:modes.find(m => m.id === grip.mode).blurb + "\n" +
           (grip.mode === "roll" ? "1   Wear the strap. A light tick marks thumb lift. Opening both at once cancels.\n" :
           "1   Wear the strap. Hold the handle securely. Take the ball with the index trigger.\n") +
-          "2   Rest your arm by your thigh. Hold still and tap B or Y on the free hand to set straight. A pulse confirms the fit. The gold rod should run across the lane.\n" +
+          "2   Relax your arm by your thigh. Hold still and tap B or Y on the free hand. Feel the pulse. The gold rod should run across the lane.\n" +
           "3   Swing toward an arrow. Turn slightly from your straight grip for hook. For two hands, hold the other trigger against the ball.\n" +
           "Wrist fit    Left " + (Number.isFinite(grip.left) ? "set" : "default") + "    ·    Right " + (Number.isFinite(grip.right) ? "set" : "default")},
         {button:"Reset both wrists", click:resetGrip}
@@ -668,14 +687,19 @@ function pages() {
 }
 
 function toggleMenu(open) {
+  desktop.close();
   if (replay.active) { stopReplay(); return; }
   menuOpen = open === undefined ? !menuOpen : open;
   if (menuOpen && (phase === "rolling" || phase === "machine")) menuOpen = false;
   menuMesh.visible = menuOpen;
   document.body.classList.toggle("menu-open", menuOpen);
+  if (!menuOpen && timingAfterMenu) {
+    timingAfterMenu = false;
+    desktop.setup();
+  }
   if (menuOpen && splitSettings) panels.menu.tab = 0;
   else if (menuOpen && openSettings) panels.menu.tab = 5;
-  if (menuOpen) facePins();
+  if (menuOpen) {cancelQueuedShot();facePins();}
   if (!menuOpen) { hands.left.laser.visible = hands.right.laser.visible = false; return; }
   holder = null; hold.pending = null;
   camera.getWorldPosition(vec);
@@ -745,7 +769,7 @@ function readHands(frame, t) {
     h.pos[0] = vec.x; h.pos[1] = vec.y; h.pos[2] = vec.z;
     quat.set(o.x, o.y, o.z, o.w).premultiply(rig.quaternion);
     h.quat[0] = quat.x; h.quat[1] = quat.y; h.quat[2] = quat.z; h.quat[3] = quat.w;
-    if (Number.isFinite(grip[source.handedness])) Release.adjustGrip(h.quat, grip[source.handedness], h.quat);
+    if (mounts[source.handedness]) Release.adjustGrip(h.quat, mounts[source.handedness], h.quat);
     h.motion.emulated = !!pose.emulatedPosition;
     h.motion.linearVelocity = pose.linearVelocity ? toWorld(pose.linearVelocity, h.motion.linearVelocity) : null;
     h.motion.angularVelocity = pose.angularVelocity ? toWorld(pose.angularVelocity, h.motion.angularVelocity) : null;
@@ -869,11 +893,11 @@ function fitWrist(t) {
   const h = hands[holder];
   if (!h.tracked || h.motion.emulated || !h.hasVelocity || h.speed > 0.22 ||
       hold.pending || h.hold < TAKE || t - hold.since < 0.25) return;
-  const delta = Release.neutralAngle(h.quat, holder);
-  if (delta === null) return;
-  const angle = (Number.isFinite(grip[holder]) ? grip[holder] : 0) + delta;
-  grip[holder] = Math.atan2(Math.sin(angle), Math.cos(angle));
-  Release.adjustGrip(h.quat, delta, h.quat);
+  const fit = Release.fitMount(tracker,t,holder,mounts[holder]);
+  if (!fit) return;
+  grip[holder] = fit.yaw;
+  mounts[holder] = grip[holder+"Fit"] = fit.rotation;
+  Release.adjustGrip(h.quat,fit.delta,h.quat);
   Release.reset(tracker);
   hold.since = t;
   buzz(h, 0.8, 150);
@@ -887,7 +911,7 @@ function updateHold(t) {
       const h = hands[side];
       const take = grip.mode === "roll" ? h.oilButton && !h.wasChord && !h.motion.emulated : !h.wasHold;
       if (h.tracked && h.hold > TAKE && take) {
-        hold.stage = "thumb";
+        hold.stage = "thumb"; hold.thumbAt = null; hold.opening={angle:0,pose:0};
         holder = side; lastSupport = -10; hold.pending = null; hold.since = t;
         Release.reset(tracker);
         buzz(h, 0.6, 60);
@@ -911,8 +935,28 @@ function updateHold(t) {
     const stage = Release.rollOff(hold.stage, h.oilButton, h.squeeze,
       h.tracked && !h.motion.emulated && renderer.xr.getSession()?.visibilityState === "visible");
     if (stage === "cancel") { holder = null; return; }
-    if (stage === "fingers" && hold.stage === "thumb") buzz(h, 0.32, 17);
+    if (stage === "fingers" && hold.stage === "thumb") {
+      hold.thumbAt = Release.crossing(h.lastControlAt, t, 1, 0);
+      buzz(h, 0.32, 17);
+    }
+    if (stage === "thumb") hold.thumbAt = null;
     hold.stage = stage;
+  }
+  if (h.tracked && !hold.pending) {
+    const automatic=grip.mode==="swing";
+    const approachLow=automatic && h.swing[2]<-1.45 && t-hold.since>.2 ?
+      Math.min(1,Math.max(0,1-h.swing[1]/(h.swing[2]*.45))) : 0;
+    const noThumb=grip.mode==="fingers" || !rollingOff&&t-lastSupport<.25;
+    // Squeeze easing alone cannot unseat the thumb in the staged mode.
+    hold.opening=rollingOff && hold.stage==="thumb" && !noThumb
+      ? {angle:0,pose:0}
+      : FingerLift.opening(h.speed,automatic?1:h.hold,
+        hold.thumbAt==null?null:t-hold.thumbAt,approachLow,noThumb);
+    // Keep the per-frame pivot and walk offset with the existing samples.
+    // This is in-memory data for inspecting the last accepted VR swing.
+    const sample=tracker.samples.at(-1);
+    sample.angle=hold.opening.angle;
+    sample.rigX=rig.position.x;sample.rigZ=rig.position.z;
   }
   // The weight of the ball pulling through the swing: pulses ~10 a second, stronger the faster
   // the swing and the heavier the ball; nothing while the hand is still.
@@ -933,7 +977,10 @@ function updateHold(t) {
       if (h.pos[1] > vec.y - 0.35) return;
     } else if (h.hold >= Release.LET_GO) return;
     camera.getWorldPosition(vec);
-    hold.pending = { t, twoHanded: t - lastSupport < 0.25, foul: settings.fouls && vec.z < -0.45,
+    const opened = grip.mode === "swing" || !h.hasVelocity ? t :
+      Release.crossing(h.lastControlAt, t, h.lastControl, h.hold);
+    const thumbLead = rollingOff && hold.thumbAt != null ? Math.max(0,opened-hold.thumbAt) : null;
+    hold.pending = { t:opened, thumbLead, twoHanded: t - lastSupport < 0.25, foul: settings.fouls && vec.z < -0.45,
       x: rig.position.x, z: rig.position.z, walkSpeed: approach.speed };
   }
   // A brief gap can recover. Never launch from an old backswing or from
@@ -943,19 +990,30 @@ function updateHold(t) {
   const pending = hold.pending, released = holder;
   holder = null; hold.pending = null;
   // Too slow, swung backwards, or a quick squeeze and let go: put down, not delivered.
-  const r = Release.compute(tracker, { hand: released, opened: pending.t, twoHanded: pending.twoHanded, mass: ballSpec.mass, radius: ballSpec.radius });
+  const r = Release.compute(tracker, {
+    hand:released, opened:pending.t, twoHanded:pending.twoHanded, thumbLead:pending.thumbLead,
+    mass:ballSpec.mass, radius:ballSpec.radius, ball:ballSpec, inHand:inHand[released].toArray(),
+    angle:hold.opening.angle,noThumb:grip.mode==="fingers"||pending.twoHanded&&grip.mode!=="roll"
+  });
   if (Math.hypot(r.vx, r.vz) < 1.2 || r.vz > 0 || pending.t - hold.since < 0.2) return;
-  r.x += pending.x; r.z += pending.z;
+  // The rig moved toward the line between the interpolated release and
+  // this sample. Include its velocity only during the free part of the step.
+  const freeTime = Math.max(0,t-r.sampledAt);
+  r.x += pending.x; r.z += pending.z + (pending.t === t ? 0 : pending.walkSpeed * freeTime);
   r.vz -= pending.walkSpeed;
-  r.q = heldBallQuat(released, h.quat, quat).toArray();
+  r.angle=hold.opening.angle;
+  lastVRDelivery={hand:released,ball:ballSpec,release:r,setup:sim.deliverySetup(),
+    path:Release.heldPath(tracker,r,released,ballSpec.radius)};
   Approach.delivered(approach, pending.t);
   if (approach.tempo !== settings.tempo) { settings.tempo = approach.tempo; save(); }
   buzz(hands[released], 0.8, 40);
+  hands[released].separated=r.sampledAt;
   hold.thrower = released;
   // The bowler up is whichever hand they just threw with: boards, pocket and coaching follow it.
   const seat = Match.next(match).seat;
   if (handOf(seat) !== released) { settings.hands[seat] = released; save(); }
   throwBall(r, pending.foul);
+  return freeTime;
 }
 
 // A distant thump in the hand that threw, when its ball reaches the pins.
@@ -966,6 +1024,7 @@ function feelPins() {
 }
 
 function throwBall(r, foul) {
+  cancelQueuedShot();
   // Whatever brought the ball here (a hand, the bench, the console), it is no longer in a hand.
   holder = null; hold.pending = null;
   facePins();
@@ -973,6 +1032,7 @@ function throwBall(r, foul) {
   stopReplay(); clip.reset(); alley.rememberBall(true);
   splitClip = Coach.isSevenTen(rackBefore);
   sim.launch(r);
+  sim.shot.lift = r.lift || null;
   phase = "rolling";
   banner = foul ? "FOUL" : "";
   if (foul) audio.foul();
@@ -999,7 +1059,7 @@ function settle() {
   const was = seatView[seat] || {}, history = was.history || [];
   const call = shotFoul ? { name: "Foul" } : full ? Calls.hit(reading, left.count === 0) : { name: left.count === 0 ? (Calls.isSplit(before) ? "Split converted" : "Spare") : "Missed spare" };
   seatView[seat] = {
-    reading: reading, path: shot.path, pocket: full, prev: was.reading || null, prevPath: was.path || null, after: after,
+    lift:shot.lift, reading: reading, path: shot.path, pocket: full, prev: was.reading || null, prevPath: was.path || null, after: after,
     call: call.name, callColor: !shotFoul && (left.count === 0 || call.id === "pocket") ? "#27d6c4" : "#ffd23d",
     leave: shotFoul ? "" : left.count === 0 ? (full ? "All ten down" : "") : left.name + (record.split && !/split/i.test(left.name) ? " (split)" : ""),
     advice: Coach.advise({ reading: reading, fullRack: full, before: before, after: after, foul: shotFoul, history: history, cover: settings.ball.cover }),
@@ -1138,10 +1198,16 @@ function poseBall() {
     alley.setBall(sim.ballCenter(tmp), quat.set(b.qx, b.qy, b.qz, b.qw));
   } else if (holder) {
     const h = hands[holder];
-    Release.ballCenter(h.pos, h.quat, holder, tmp);
-    alley.setBall(tmp, heldBallQuat(holder, h.quat, quat));
+    const angle=hold.opening.angle;
+    Release.ballCenter(h.pos, h.quat, holder, tmp,angle);
+    // Rest the hand and ball together if tracking goes below the floor.
+    if (tmp[1]<ballSpec.radius) h.mesh.position.y+=ballSpec.radius-tmp[1];
+    tmp[1]=Math.max(ballSpec.radius,tmp[1]);
+    alley.setBall(tmp, heldBallQuat(holder, h.quat, quat,angle));
+    const guide=hands[holder==="right"?"left":"right"];
+    if(guide.tracked && (guide.trigger>.5||guide.squeeze>.5))guide.glove.support(tmp);
     // The axis the ball would roll about if let go now, as the release will read the hand.
-    axisRod.visible = true;
+    axisRod.visible = h.speed<.4 && grip.mode!=="roll";
     axisRod.position.set(tmp[0], tmp[1], tmp[2]);
     Release.spinAxis(h.quat, holder, tmp);
     axisRod.quaternion.setFromUnitVectors(ROD_AXIS, vec.set(tmp[0], tmp[1], tmp[2]));
@@ -1201,6 +1267,10 @@ function frame(timeMs, xrFrame) {
   }
   const t = timeMs / 1000, dt = Math.min(MAX_FRAME_DT, Math.max(0.001, t - lastTime));
   lastTime = t;
+  if(study.active){
+    if(!renderer.xr.isPresenting){study.draw(dt);return;}
+    study.close();
+  }
 
   if (!replay.active) walkUp(t, dt);
   runBlink(dt);
@@ -1217,11 +1287,12 @@ function frame(timeMs, xrFrame) {
   if (!replay.active) movePlayer(dt);
   feelPins();
 
+  let freeTime;
   if (menuOpen) updateMenu();
-  else if (!replay.active && phase === "ready") updateHold(t);
+  else if (!replay.active && phase === "ready") freeTime = updateHold(t);
 
   if (phase === "rolling") {
-    sim.step(dt);
+    sim.step(freeTime === undefined ? dt : Math.min(freeTime,dt));
     for (const e of sim.drainEvents()) {
       // The sim says "pit" for ball and pins alike; the ball's contacts are a radius from its centre.
       const ballPit = e.kind === "pit" && sim.ball && Math.hypot(e.x - sim.ball.px, e.y - sim.ball.py, e.z - sim.ball.pz) < Spec.BALL_RADIUS + 0.04;
@@ -1232,8 +1303,9 @@ function frame(timeMs, xrFrame) {
       sim.ballCenter(tmp);
       const onFloor = tmp[1] < Spec.BALL_RADIUS + 0.02 || (tmp[1] < 0.08 && Math.abs(tmp[0]) > Spec.HALF_WIDTH);
       const surface = Math.abs(tmp[0]) > Spec.HALF_WIDTH ? "gutter" : tmp[2] < Spec.HEAD_PIN_Z + 0.07 ? "deck" : "lane";
-      const slip = Math.hypot(b.vx + b.wz * Spec.BALL_RADIUS, b.vz - b.wx * Spec.BALL_RADIUS);     // contact patch: v + w x (0,-R,0)
-      audio.rolling(onFloor ? Math.hypot(b.vx, b.vz) : 0, tmp, surface, slip, Math.hypot(b.wx, b.wy, b.wz));
+      const v = sim.ballCenterVelocity(ballVelocity);
+      const slip = Math.hypot(v[0] + b.wz * Spec.BALL_RADIUS, v[2] - b.wx * Spec.BALL_RADIUS);
+      audio.rolling(onFloor ? Math.hypot(v[0], v[2]) : 0, tmp, surface, slip, Math.hypot(b.wx, b.wy, b.wz));
     } else audio.rolling(0);
     if (settings.showTrace) alley.showTrace(sim.shot.path);
     posePins();
@@ -1246,7 +1318,9 @@ function frame(timeMs, xrFrame) {
     posePins();
   }
   for (const side of ["left","right"]) {
-    hands[side].glove.setHolding(side === holder, grip.mode === "roll" && hold.stage === "fingers");
+    const h=hands[side];
+    const free=h.separated===undefined?1:Math.min(1,Math.max(0,(t-h.separated)/.065));
+    h.glove.pose(side===holder ? hold.opening.pose : 3+free*(2-free));
   }
   poseBall();
 
@@ -1260,15 +1334,27 @@ function frame(timeMs, xrFrame) {
 
   for (const side of ["left", "right"]) {
     const h = hands[side];
+    h.lastControlAt = h.tracked ? t : null; h.lastControl = h.hold;
     h.wasChord = h.squeeze > TAKE && h.oilButton;
     h.wasTrigger = h.trigger > 0.6; h.wasHold = h.hold > 0.6; h.wasStick = h.stickClick; h.wasMenu = h.menuButton; h.wasOil = h.oilButton;
   }
   alley.update(dt, renderer, replay.active);
+  if(hands.left.mesh.visible||hands.right.mesh.visible){
+    shoulderRight.setFromMatrixColumn(camera.matrixWorld,0);
+    hands.left.glove.dress(vec,vec2,coverMesh,shoulderRight);
+    hands.right.glove.dress(vec,vec2,coverMesh,shoulderRight);
+  }
   if (replay.active && !replay.draw(dt, renderer, restoreDeck)) stopReplay();
   watchStrike.hidden = phase !== "ready" || menuOpen;
+  desktop.state(phase);
+  byId("watch-release").hidden=!(phase==="ready"||phase==="over")||menuOpen;
   const disabled = !canReplay() || menuOpen;
   if (replayButton.disabled !== disabled) replayButton.disabled = disabled;
-  renderer.render(scene, camera);
+  if (renderer.xr.isPresenting) {
+    alley.shadeGrip(hands.left.mesh,hands.right.mesh);
+    renderer.render(scene,camera);
+  }
+  else if (!replay.active) alley.drawFloor(renderer,camera,()=>renderer.render(scene,camera));
 }
 
 // ---- flat-screen controls ------------------------------------------------------
@@ -1284,8 +1370,40 @@ function restoreStrikeBench() {
 }
 function benchValue(id) { return Number(document.getElementById("i-" + id).value); }
 function setBench(values) { for (const id in values) document.getElementById("i-" + id).value = values[id]; showBench(); }
+function queueShot(view,config,style) {
+  if(phase!=="ready"||view.tracked||view.hand!==handOf(Match.next(match).seat)||
+    JSON.stringify(view.ball.choice)!==JSON.stringify(ballSpec.choice))return;
+  if(document.body.classList.contains("panels-hidden"))togglePanels();
+  queuedShot={release:view.release,config:{...config},style};
+  bench.querySelector(".presets").hidden=true;
+  byId("queued-shot").hidden=false;
+  byId("queued-name").textContent="Next · "+config.name;
+  const board=view.reference?view.line.board.toFixed(2):config.board;
+  const angle=view.reference?view.line.angle.toFixed(2):config.aim;
+  const mph=view.reference?view.line.mph.toFixed(2):config.speed;
+  byId("queued-line").textContent="Board "+board+" · "+angle+"° · Current rack";
+  byId("bench-line").textContent=mph+" mph · "+Math.round(view.rpm)+" rpm";
+  byId("tune").disabled=true;
+  byId("queued-shot").setAttribute("aria-live","polite");
+  byId("throw").focus({preventScroll:true});
+}
+function cancelQueuedShot(){
+  if(!queuedShot)return;
+  queuedShot=null;
+  bench.querySelector(".presets").hidden=false;
+  byId("queued-shot").hidden=true;
+  byId("tune").disabled=false;
+  showBench();
+}
+byId("queued-cancel").onclick=cancelQueuedShot;
 function showBench() {
+  if(queuedShot){cancelQueuedShot();return;}
   for (const id of fields) document.getElementById("o-" + id).textContent = benchValue(id);
+  byId("bench-line").textContent=benchValue("mph")+" mph · "+benchValue("rpm")+" rpm";
+  for(const btn of bench.querySelectorAll("[data-preset]")){
+    const preset=PRESETS[btn.dataset.preset];
+    btn.setAttribute("aria-pressed",String(fields.every(id=>benchValue(id)===preset[id])));
+  }
   showBowler();
   document.getElementById("bench-aim").textContent = "Lays down on " + benchValue("board") + ", crosses the arrows at " + Coach.arrowsFor(benchValue("board"), benchValue("angle")).toFixed(1);
 }
@@ -1301,8 +1419,8 @@ showBench();
 
 function showBowler() {      // who the bench throws for; called whenever the bowler up may have changed
   const seat = Match.next(match).seat, who = document.getElementById("bench-who");
-  who.textContent = SEATS[seat].name + " · " + handOf(seat) + "-handed";
-  who.style.color = SEATS[seat].color;
+  who.textContent=SEATS[seat].name+" · "+(handOf(seat)==="right"?"Right":"Left");
+  who.style.color=seat?SEATS[seat].color:"";
 }
 
 // The line the coach asked for: a straight line to the spare, or the last advice applied to the sliders.
@@ -1326,6 +1444,7 @@ function coachLine() {
 function benchThrow() {
   if (phase !== "ready" || menuOpen || replay.active) return;
   audio.unlock();
+  if(queuedShot){throwBall(queuedShot.release,false);return;}
   const line = Object.fromEntries(fields.map(id => [id, benchValue(id)]));
   throwBall(Coach.demoRelease(line, handOf(Match.next(match).seat)), false);
 }
@@ -1337,11 +1456,13 @@ replayButton.addEventListener("click", function () { playReplay(); });
 document.getElementById("view-switch").addEventListener("click", replay.switchView);
 document.getElementById("exit-replay").addEventListener("click", stopReplay);
 window.addEventListener("keydown", function (e) {
+  if(study.active||desktop.key(e))return;
   if (e.target.matches?.("input:not([type=range]), select")) return;
-  if (e.key === "Enter" && e.target.closest?.("#overlay, #close-menu")) return;
+  if (e.key === "Enter" && e.target.closest?.("button, #overlay, #close-menu")) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const key = e.key.toLowerCase();
   if (!renderer.xr.isPresenting && !e.repeat && !replay.active) {
+    if(key==="l"){study.open();return;}
     if (key === "h") togglePanels();
     if (key === "f") facePins();
   }
@@ -1365,8 +1486,10 @@ const panelToggle = document.getElementById("toggle-panels");
 const faceButton = document.getElementById("face-pins");
 let drag = null;
 function togglePanels() {
+  desktop.close();
   const hidden = document.body.classList.toggle("panels-hidden");
-  panelToggle.textContent = hidden ? "Show panels (H)" : "Hide panels (H)";
+  panelToggle.textContent = hidden ? "Show controls" : "Hide";
+  panelToggle.title=(hidden?"Show":"Hide")+" controls (H)";
 }
 function facePins() {
   if (renderer.xr.isPresenting) return;
@@ -1383,6 +1506,8 @@ canvas.addEventListener("pointerdown", e => {
 });
 canvas.addEventListener("pointermove", e => {
   if (!drag || e.pointerId !== drag.id || renderer.xr.isPresenting) return;
+  if (!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<=4) return;
+  drag.moved=true;
   const scale = 3.6 / canvas.clientWidth;
   const pitch = THREE.MathUtils.clamp(drag.pitch + (e.clientY - drag.y) * scale, -1.4, 1.3);
   camera.rotation.set(pitch, drag.yaw + (e.clientX - drag.x) * scale, 0, "YXZ");
@@ -1468,6 +1593,8 @@ function startTiming(session) {
     runs = [{...metadata, ...run.report()}, ...runs.slice(0,2)];
     showTiming();
     byId("timing-panel").open = true;
+    if (menuOpen) timingAfterMenu = true;
+    else desktop.setup();
     try { localStorage.setItem(timingKey, JSON.stringify(runs)); }
     catch { byId("timing-results").append("Storage unavailable. Download before closing."); }
   });
@@ -1475,6 +1602,7 @@ function startTiming(session) {
 
 function resetEnterButton() {
   enterButton.disabled = false;
+  enterButton.classList.remove("pending");
   enterButton.textContent = "Enter VR";
 }
 
@@ -1482,10 +1610,14 @@ async function enterVR() {
   // A trigger can fire again before the browser finishes its permission prompt.
   if (enterButton.disabled || renderer.xr.isPresenting) return;
   enterButton.disabled = true;
+  enterButton.classList.add("pending");
   enterButton.textContent = "Opening VR…";
   vrNote.textContent = "";
   let session = null, ended = false;
   try {
+    study.close();
+    cancelQueuedShot();
+    desktop.close();
     facePins();
     stopReplay();
     audio.unlock();
@@ -1522,7 +1654,8 @@ async function enterVR() {
     const busy = !session && (e.name === "InvalidStateError" || /already.*immersive/i.test(e.message));
     vrNote.textContent = busy
       ? "VR is already in use. Exit the other VR experience, close extra bowling tabs, then press Enter VR once. If this continues, quit and reopen Quest Browser."
-      : "Could not start VR: " + e.message;
+      : "Could not start VR. " + e.message;
+    desktop.setup();
   }
 }
 
@@ -1530,13 +1663,33 @@ if (navigator.xr && navigator.xr.isSessionSupported) {
   navigator.xr.isSessionSupported("immersive-vr").then(function (ok) {
     enterButton.disabled = !ok;
     enterButton.textContent = ok ? "Enter VR" : "No VR headset found";
-    if (!ok) vrNote.textContent = "Open this page in the Meta Quest Browser to bowl. The panel on the right throws by numbers.";
+    if (!ok) vrNote.textContent = "Open the game in Quest Browser for VR. Use the throwing controls below on this device.";
   }).catch(function () { enterButton.textContent = "VR unavailable"; });
 } else {
   enterButton.textContent = "WebXR not available";
-  vrNote.textContent = "WebXR needs a secure (https) page in a VR browser. The panel on the right throws by numbers.";
+  vrNote.textContent = "For VR, open the hosted game over HTTPS in Quest Browser. The controls below work without a headset.";
 }
 enterButton.addEventListener("click", enterVR);
+
+const study=createStudy(THREE,{
+  renderer,scene,alley,hands,audio,paintCover,restorePins:posePins,queueShot,
+  setup(){
+    if(renderer.xr.isPresenting||holder||menuOpen||replay.active||blink||
+      (phase!=="ready"&&phase!=="over"))return null;
+    desktop.close();
+    axisRod.visible=false;
+    alley.showTrace(null);alley.showOil(null);
+    return {hand:handOf(Match.next(match).seat),ball:ballSpec,pattern:settings.pattern,
+      ready:phase==="ready",queued:queuedShot,tracked:lastVRDelivery};
+  },
+  restore(){
+    paintCover(ballSpec);
+    refreshOil();
+    if(settings.showTrace&&sim.shot)alley.showTrace(sim.shot.path);
+    restoreDeck();
+  }
+});
+byId("watch-release").addEventListener("click",study.open);
 
 // ---- go ---------------------------------------------------------------------------
 
@@ -1547,12 +1700,17 @@ drawScore();
 alley.setSweep(0, 0);
 resize();
 renderer.setAnimationLoop(frame);
-if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+document.body.classList.remove("loading");
+const startOptions=new URLSearchParams(location.search);
+if(startOptions.get("view")==="release")study.open(startOptions);
+if (document.querySelector('meta[name="standalone"]')) {
+  byId("offline").textContent = "Standalone · works offline";
+} else if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   navigator.serviceWorker.register("./sw.js").then(() => navigator.serviceWorker.ready).then(() => {
     byId("offline").textContent = "Ready for offline play";
   }).catch(() => { byId("offline").textContent = "Online play only"; });
 }
 
 // For the browser console and automated checks.
-globalThis.bowling = { replay, playReplay, watchSplit, practiseSplit, finishSplit, sim: sim, settings: settings, throwBall: throwBall, toggleMenu: toggleMenu, newGame: newGame, get phase() { return phase; },
+globalThis.bowling = { study, replay, playReplay, watchSplit, practiseSplit, finishSplit, sim: sim, settings: settings, throwBall: throwBall, toggleMenu: toggleMenu, newGame: newGame, get phase() { return phase; },
   get game() { return Match.game(match, Match.next(match).seat); }, get match() { return match; }, get session() { return session; }, get menuOpen() { return menuOpen; }, benchThrow: benchThrow, coachLine: coachLine, panels: panels, camera: camera, rig: rig, approach: approach };

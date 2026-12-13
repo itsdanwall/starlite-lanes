@@ -1,3 +1,5 @@
+import { backstop } from "./pit.js";
+import { pourCover, spareCover } from "./cover.js";
 import { venue } from "./venue.js";
 /*
  * textures.js — every surface in the alley, painted on a canvas.
@@ -17,9 +19,11 @@ import { venue } from "./venue.js";
  *       ball's body frame, which places the oil ring; grip { palm, fingers } (a built ball's, see
  *       balls.js): where its holes are. The caller disposes the old one.
  */
+import { artwork } from "./assets.js";
+const [maple,grain,panel]=await Promise.all(["maple","oilgrain","kickback"].map(artwork));
 const Spec = LaneSpec;
 
-import { houseArt, marquee, concourseWall } from "./house-art.js";
+import { houseArt, floorFinish, marquee, header, concourseWall } from "./house-art.js";
 
 export function paintTextures(THREE, lanes, room) {
   function canvasTexture(w, h, draw, tiles) {
@@ -33,56 +37,22 @@ export function paintTextures(THREE, lanes, room) {
     return t;
   }
 
-  // Deterministic noise so the alley looks the same every visit.
-  let seed = 7;
-  function rand() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
-
   // ---- wood -----------------------------------------------------------------
 
-  // Boards running the length of the canvas. tone(y) -> [hue, sat%, light%] lets one lane carry
-  // maple heads, pine mid-lane and a maple deck, as a wood lane is built.
-  function drawBoards(ctx, w, h, boards, tone) {
-    const bw = w / boards, bands = 64;
-    for (let b = 0; b < boards; b++) {
-      const dh = (rand() - 0.5) * 4, dl = (rand() - 0.5) * 7, ds = (rand() - 0.5) * 8;
-      for (let k = 0; k < bands; k++) {
-        const t = tone((k + 0.5) / bands);
-        ctx.fillStyle = "hsl(" + (t[0] + dh) + "," + (t[1] + ds) + "%," + (t[2] + dl) + "%)";
-        ctx.fillRect(b * bw, k / bands * h, bw + 1, h / bands + 1);
-      }
-      for (let k = 0; k < 18; k++) {                     // grain: long faint streaks
-        ctx.fillStyle = "rgba(" + (rand() < 0.5 ? "90,50,15," : "255,244,220,") + (0.03 + rand() * 0.06) + ")";
-        ctx.fillRect(b * bw + rand() * bw, rand() * h, 1 + rand() * 1.5, h * (0.03 + rand() * 0.2));
-      }
-      // Stagger the butt joints, with a warm edge and fine cathedral grain.
-      for (let y = rand() * 480; y < h; y += 270 + rand() * 470) {
-        ctx.fillStyle = "#4b1b0d4a"; ctx.fillRect(b * bw, y, bw, 1.4);
-        ctx.fillStyle = "#fff3cd3d"; ctx.fillRect(b * bw, y + 1.4, bw, 1);
-        ctx.fillStyle = rand() > 0.5 ? "#81310916" : "#fff0b518";
-        ctx.fillRect(b * bw, y, bw, 235);
-        const x = (b + 0.5) * bw;
-        ctx.strokeStyle = "#6d330c20"; ctx.lineWidth = 0.7;
-        for (let i = 1; i <= 4; i++) {
-          ctx.beginPath(); ctx.moveTo(x - i, y + 150);
-          ctx.quadraticCurveTo(x + i, y + i * 18 - 110, x + i, y + 180); ctx.stroke();
-        }
-      }
-      ctx.fillStyle = "rgba(70,40,12,0.26)";
-      ctx.fillRect(b * bw, 0, 1, h);
-    }
-  }
+  const kickback=new THREE.Texture(panel);
+  kickback.colorSpace=THREE.SRGBColorSpace;
+  kickback.anisotropy=4;
+  kickback.needsUpdate=true;
+  const oilgrain=new THREE.Texture(grain);
+  oilgrain.wrapS=oilgrain.wrapT=THREE.RepeatWrapping;
+  oilgrain.needsUpdate=true;
 
-  const LANE_LENGTH = -Spec.DECK_END_Z;
-  const lane = canvasTexture(512, 4096, function (ctx, w, h) {
-    // y = 0 is the deck end, y = 1 the foul line. Pine from 16 ft to the deck.
-    const pineFrom = 1 - 16 * Spec.FOOT / LANE_LENGTH, pineTo = 1 - (-Spec.HEAD_PIN_Z - 3 * Spec.FOOT) / LANE_LENGTH;
-    drawBoards(ctx, w, h, Spec.BOARDS, function (y) {
-      const pine = y > pineTo && y < pineFrom;
-      return pine ? [30, 59, 56] : [34, 63, 66];
-    });
+  const LANE_LENGTH=-Spec.DECK_END_Z;
+  const lane=canvasTexture(maple.width,maple.height,function(ctx,w,h){
+    ctx.drawImage(maple,0,0);
     const edge = ctx.createLinearGradient(0,0,w,0);
-    edge.addColorStop(0,"#39111d66"); edge.addColorStop(0.12,"#39111d00");
-    edge.addColorStop(0.88,"#39111d00"); edge.addColorStop(1,"#39111d66");
+    edge.addColorStop(0,"#341a0c42"); edge.addColorStop(0.12,"#39111d00");
+    edge.addColorStop(0.88,"#39111d00"); edge.addColorStop(1,"#341a0c42");
     ctx.fillStyle=edge; ctx.fillRect(0,0,w,h);
     const px = function (x) { return (x + Spec.HALF_WIDTH) / Spec.WIDTH * w; };
     const py = function (feet) { return h - feet * Spec.FOOT / LANE_LENGTH * h; };
@@ -114,22 +84,11 @@ export function paintTextures(THREE, lanes, room) {
     ctx.fillStyle = "#0c0c0c"; ctx.fillRect(0, h - 3, w, 3);       // foul line
   });
 
-  const approach = canvasTexture(512, 512, function (ctx, w, h) {
-    drawBoards(ctx, w, h, 20, function () { return [34, 55, 61]; });
-  }, true);
+  const approach=canvasTexture(maple.width,1024,(ctx,w,h)=>{
+    ctx.drawImage(maple,0,maple.height-h,w,h,0,0,w,h);
+  },true);
 
-  const carpet = canvasTexture(256, 256, function (ctx, w, h) {
-    ctx.fillStyle = "#14102a"; ctx.fillRect(0, 0, w, h);
-    const colors = venue.colors;
-    for (let i = 0; i < 90; i++) {
-      ctx.strokeStyle = colors[i % 4]; ctx.globalAlpha = 0.45; ctx.lineWidth = 2;
-      const x = rand() * w, y = rand() * h, r = 4 + rand() * 9;
-      ctx.beginPath();
-      if (i % 3 === 0) ctx.arc(x, y, r, 0, 7); else { ctx.moveTo(x - r, y); ctx.lineTo(x, y - r); ctx.lineTo(x + r, y); }
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }, true);
+  const carpet = canvasTexture(896,896,floorFinish,true);
 
   // ---- the masking unit: drawn already lit (it is seen, not lit) ---------------
 
@@ -137,106 +96,51 @@ export function paintTextures(THREE, lanes, room) {
 
   // ---- pins and balls ---------------------------------------------------------
 
-  // v runs base (0) to crown (1) over the pin's 15 in; u once round it.
-  const pin = canvasTexture(128, 512, function (ctx, w, h) {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, "#fbfaf6"); g.addColorStop(1, "#f1ede4");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-    const y = function (inches) { return h - inches / 15 * h; };
-    ctx.fillStyle = "#c8141c";
-    for (const band of [[9.2, 9.75], [10.25, 10.8]]) ctx.fillRect(0, y(band[1]), w, y(band[0]) - y(band[1]));
-    // a small crown on the front and back of the neck, under the stripes
-    for (const u of [0.25, 0.75]) {
-      const cx = u * w, base = y(8.3), top = y(8.85), half = w * 0.06;
-      ctx.beginPath();
-      ctx.moveTo(cx - half, base); ctx.lineTo(cx - half, top); ctx.lineTo(cx - half * 0.5, top + (base - top) * 0.45);
-      ctx.lineTo(cx, top - 2); ctx.lineTo(cx + half * 0.5, top + (base - top) * 0.45); ctx.lineTo(cx + half, top); ctx.lineTo(cx + half, base);
-      ctx.closePath(); ctx.fill();
+  // White plastic over maple, red neck stripes and the house stamp.
+  const pin = canvasTexture(768, 1024, function (ctx, w, h) {
+    const g = ctx.createLinearGradient(0,0,0,h), y=inches=>h-inches*h/15;
+    g.addColorStop(0,"#f6f5f2");g.addColorStop(.36,"#fbfaf7");g.addColorStop(.86,"#f0ece4");g.addColorStop(1,"#d5c9b5");
+    ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+    for(const [a,b] of [[9.2,9.75],[10.25,10.8]]){
+      ctx.fillStyle="#9c0011";ctx.fillRect(0,y(b),w,y(a)-y(b));
+      ctx.fillStyle="#d20922";ctx.fillRect(0,y(b)+2,w,y(a)-y(b)-4);
     }
-    ctx.fillStyle = "rgba(60,50,40,0.16)"; ctx.fillRect(0, y(0.45), w, y(0) - y(0.45));   // scuffed base
+    // Lathe seam is at the front, so repeat the crest on both edges.
+    for(const u of [0,.5,1]){
+      ctx.save();ctx.translate(u*w,y(8.18));ctx.scale(1.34,1);
+      ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.strokeStyle=ctx.fillStyle="#af1720";ctx.lineWidth=3;
+      ctx.beginPath();ctx.ellipse(0,0,59,27,-.14,0,2*Math.PI);ctx.stroke();
+      ctx.font="italic 900 26px Georgia,serif";
+      ctx.fillText("Starlite",0,-2,100);
+      ctx.fillStyle="#384154";
+      ctx.font="bold 13px Arial,sans-serif";ctx.fillText("P R O   T E N",0,42);
+      ctx.restore();
+    }
+    for(const u of [.25,.75]){
+      ctx.fillStyle="#4d5868";ctx.font="bold 14px monospace";
+      ctx.textAlign="center";ctx.fillText("SL • 12",u*w,y(1.66));
+    }
+    // A small number of mineral specks, dark rubber rubs and chips in the finish.
+    let local=230721;
+    const rnd=()=>((local=(local*1664525+1013904223)>>>0)/4294967296);
+    for(let i=0;i<4700;i++){
+      const x=rnd()*w,t=rnd(),b=y(15*t*t);
+      ctx.globalAlpha=.028+rnd()**5*.24;
+      ctx.strokeStyle=i%3?"#4a3221":"#ffffff";
+      ctx.lineWidth=.3+rnd()*1.5;
+      ctx.beginPath();ctx.moveTo(x,b);
+      ctx.lineTo(x+(rnd()-.5)*27,b+(rnd()-.5)*12);ctx.stroke();
+    }
+    ctx.globalAlpha=1;
+    ctx.fillStyle="#ece0c9";ctx.fillRect(0,y(.26),w,17);
+    ctx.fillStyle="#998670";ctx.fillRect(0,y(.285),w,2);
+    ctx.fillStyle="#666053";ctx.fillRect(0,y(.055),w,5);
   });
 
-  // Draw swirls of one colour over the whole canvas.
-  function swirls(ctx, w, h, color, n, maxWidth) {
-    ctx.strokeStyle = color; ctx.lineCap = "round";
-    for (let i = 0; i < n; i++) {
-      ctx.globalAlpha = 0.12 + rand() * 0.25; ctx.lineWidth = maxWidth * (0.15 + rand() * 0.85);
-      const x = rand() * w, y = h * (0.1 + rand() * 0.8);
-      ctx.beginPath(); ctx.moveTo(x, y);
-      ctx.bezierCurveTo(x + (rand() - 0.5) * w * 0.5, y + (rand() - 0.5) * h * 0.6, x + (rand() - 0.5) * w * 0.5, y + (rand() - 0.5) * h * 0.6, x + (rand() - 0.5) * w * 0.7, y + (rand() - 0.5) * h * 0.6);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }
+  const houseBall=spareCover(THREE);
 
-  // Greyscale, so one texture serves every house ball: instance colours tint it.
-  const houseBall = canvasTexture(256, 128, function (ctx, w, h) {
-    ctx.fillStyle = "#c8c8c8"; ctx.fillRect(0, 0, w, h);
-    swirls(ctx, w, h, "#ffffff", 26, 18);
-    swirls(ctx, w, h, "#7a7a7a", 12, 10);
-    ctx.fillStyle = "#101010";
-    for (const hole of [[0.23, 0.42, 4], [0.27, 0.42, 4], [0.25, 0.6, 5]]) { ctx.beginPath(); ctx.arc(hole[0] * w, hole[1] * h, hole[2], 0, 7); ctx.fill(); }
-  });
-
-  // The ball in play: a canvas of swirls, then features placed by direction on the sphere
-  // (so holes stay round at any latitude): grip, the core's pin at +y, an oil ring round the axis.
-  function ball(look, opts) {
-    return canvasTexture(1024, 512, function (ctx, w, h) {
-      ctx.fillStyle = look.base; ctx.fillRect(0, 0, w, h);
-      swirls(ctx, w, h, look.swirl, 46, 40);
-      // logo on the equator, -z side
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = look.accent; ctx.font = "italic 900 58px Georgia, serif";
-      ctx.fillText(venue.name.split(" ")[0].toUpperCase(), 0.75 * w, 0.5 * h);
-      ctx.font = "700 22px Arial, sans-serif"; ctx.fillText("★  PRO SERIES  ★", 0.75 * w, 0.5 * h + 44);
-
-      const img = ctx.getImageData(0, 0, w, h), px = img.data;
-      const hex = new THREE.Color(look.accent).getHex(), accent = [hex >> 16 & 255, hex >> 8 & 255, hex & 255];
-      const axis = normalize(opts.axis);
-      // The holes, where balls.js drills them: placed from the middle of the grip.
-      const grip = opts.grip, D = Balls.DRILLING, across = cross(grip.palm, grip.fingers);
-      const at = function (a, b) {              // a point a rad toward the fingertips, b rad across
-        const r = Math.hypot(a, b), k = Math.sin(r) / r;
-        return normalize(add(scale(grip.palm, Math.cos(r)), add(scale(grip.fingers, a * k), scale(across, b * k))));
-      };
-      const holes = [[at(-D.thumb, 0), D.thumbHole], [at(D.fingers, -D.between), D.fingerHole], [at(D.fingers, D.between), D.fingerHole]];
-      const pinMark = [0, 1, 0], ringAt = Math.cos(1.78);      // oil ring ~102 degrees from the axis point
-      const shine = 1 - Math.min(1, (opts.grit || 2000) / 6000);   // sanded covers show a duller ring
-      for (let r = 0; r < h; r++) {
-        const theta = (r + 0.5) / h * Math.PI, st = Math.sin(theta), ct = Math.cos(theta);
-        for (let c = 0; c < w; c++) {
-          const phi = (c + 0.5) / w * 2 * Math.PI;
-          const d0 = -Math.cos(phi) * st, d1 = ct, d2 = Math.sin(phi) * st, k = (r * w + c) * 4;
-          // oil ring: a soft band where the ball has been in contact with the lane
-          const ring = Math.abs(d0 * axis[0] + d1 * axis[1] + d2 * axis[2] - ringAt);
-          if (ring < 0.09) {
-            const f = (1 - ring / 0.09) * (0.18 + 0.12 * shine);
-            px[k] *= 1 - f; px[k + 1] *= 1 - f; px[k + 2] *= 1 - f * 0.6;
-          }
-          // the core's pin: a small accent dot
-          const pinDot = d0 * pinMark[0] + d1 * pinMark[1] + d2 * pinMark[2];
-          if (pinDot > Math.cos(0.055)) { px[k] = accent[0]; px[k + 1] = accent[1]; px[k + 2] = accent[2]; }
-          for (const hole of holes) {
-            const angle = Math.acos(Math.min(1, d0 * hole[0][0] + d1 * hole[0][1] + d2 * hole[0][2]));
-            if (angle < hole[1] + 0.022) {
-              // a bevelled rim catching the light, then the dark hole
-              const v = angle < hole[1] ? 10 + 18 * Math.max(0, angle / hole[1] - 0.7) : 200;
-              px[k] = px[k + 1] = px[k + 2] = v;
-            }
-          }
-        }
-      }
-      ctx.putImageData(img, 0, 0);
-    });
-  }
-
-  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-  function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
-  function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
-  function scale(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
-  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-  function len(a) { return Math.hypot(a[0], a[1], a[2]); }
-  function normalize(a) { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+  const ball=(look,opts)=>pourCover(THREE,look,opts,venue);
 
   // ---- the room -----------------------------------------------------------------
 
@@ -248,14 +152,7 @@ export function paintTextures(THREE, lanes, room) {
 
   const { wall, ceiling } = houseArt(canvasTexture, room.front, room.back, room.width, room.height, room.pitch);
 
-  // The pit curtain: black drapes with folds catching a little of the deck light.
-  const curtain = canvasTexture(256, 64, function (ctx, w, h) {
-    for (let x = 0; x < w; x++) {
-      const f = 0.5 + 0.5 * Math.sin(x / w * Math.PI * 2 * 9 + Math.sin(x * 0.11) * 0.6);
-      const v = Math.round(8 + 22 * f * f);
-      ctx.fillStyle = "rgb(" + v + "," + v + "," + (v + 3) + ")"; ctx.fillRect(x, 0, 1, h);
-    }
-  }, true);
+  const curtain=backstop(canvasTexture);
 
   // One atlas for every sign, so they all draw in one call.
   const SIGNS = {};
@@ -307,7 +204,8 @@ export function paintTextures(THREE, lanes, room) {
   });
 
   return {
-    lane: lane, approach: approach, carpet: carpet, mask: mask, pin: pin, houseBall: houseBall, blob: blob,
+    header:canvasTexture(2048,256,header),
+    lane,oilgrain,kickback, approach: approach, carpet: carpet, mask: mask, pin: pin, houseBall: houseBall, blob: blob,
     back: canvasTexture(1960,660,concourseWall), ceiling: ceiling, wall: wall, curtain: curtain, signs: signs, SIGNS: SIGNS, ball: ball,
   };
 }

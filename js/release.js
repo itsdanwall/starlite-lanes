@@ -9,7 +9,7 @@
  *
  *  - The ball sits where a firm wrist holds it: flat against the palm, its
  *    centre straight out from it, so with the arm hanging the hand is behind
- *    the ball and not on top of it. It is rigid in the hand until let go.
+ *    the ball. As the thumb clears it starts to pivot off the fingertips.
  *  - What the ball does is read from the WRIST, not from the controller: a
  *    seven-kilogram ball is carried by the arm, so flicking or turning the
  *    hand moves the controller sideways without throwing a real ball sideways.
@@ -29,12 +29,11 @@
  *  - Ball speed is the arm's speed carried out to the ball's centre (about a
  *    fifth faster than the wrist), softly capped by the ball's weight: nobody
  *    swings 16 lb at 30 mph, whatever they do with a weightless controller.
- *  - Spin is where the hand is, not a gesture to learn. The ball rolls off the
- *    fingers about the axis of the handle: palm behind the ball gives end-over-
- *    end roll, round the side gives side rotation (hook). Turning the hand
- *    round the ball through the release adds rotation and axis tilt; a wrist
- *    snap and ball speed set the revs. A second hand on the ball lets the
- *    wrist stay cupped under it, which shows up as more lift.
+ *  - Palm angle and turn through the shot set the spin axis. FingerLift
+ *    integrates the opposing thumb and fingertip loads over the last 50 ms.
+ *    Snap, speed and support set the effort. In Roll off the two control
+ *    edges constrain the thumb clearance time. Sample position and orientation
+ *    at separation so the solver inherits the held ball's marked surface.
  *  - The ball leaves from where the hand is, and falls as a ball falls. Let go
  *    standing upright, at hip height, it is lofted a couple of metres and lands
  *    with a thud, as it would in an alley; nothing here lowers it or softens
@@ -52,7 +51,7 @@
  *   Release.ready(tracker, t, opened = t)      -> true if the hand was seen well enough lately to read a
  *       release at time t (seconds). If the trigger opens while it is not, keep tracking and compute
  *       once it is. Cancel after Release.WAIT seconds to exclude the follow-through.
- *   Release.compute(tracker, { hand, twoHanded, mass, radius, opened? })
+ *   Release.compute(tracker, { hand, twoHanded, mass, radius, opened?, thumbLead?, ball?, inHand? })
  *       opened is the trigger opening time in seconds, defaulting to the last pose.
  *       -> { x,y,z, vx,vy,vz, wx,wy,wz }  the ball's state (centre, m, m/s, rad/s) as it leaves the
  *          hand. Zero velocity if there is too little recent motion.
@@ -63,7 +62,8 @@ const Release = (function () {
   "use strict";
 
   const PIVOT = 0.075;            // m from the grip origin toward the forearm: about the wrist
-  const HOLD = 0.1086 + 0.012;    // m from the grip origin (the middle of the palm) out to the ball's centre: its radius, and the glove
+  const RADIUS = (typeof LaneSpec !== "undefined" ? LaneSpec : require("./lanespec.js")).BALL_RADIUS;
+  const HOLD = RADIUS + 0.012;    // radius plus the distance from grip origin to the cover
   const SPEED_WINDOW = 0.075;     // s of history the speed fit uses
   const DIR_WINDOW = 0.12;        // s of history the heading uses
   const PEAK_WINDOW = 0.05;       // s before letting go in which the bottom of the swing is looked for
@@ -83,10 +83,9 @@ const Release = (function () {
   const TURN_TIME = 0.015;                  // s of turning-through that counts as hand position
   const TILT = 2.2, MAX_TILT = 35;          // degrees of axis tilt per rad/s of turning through, limit
   const NATURAL_TILT = 0.15;                // degrees of tilt per degree of rotation: a hand round the side lifts up it
-  const LIFT = { one: 0.32, two: 0.50 };    // roll-off: ball surface speed per unit ball speed
-  const SNAP = { one: 1.2, two: 1.5 };      // how much of a wrist snap reaches the ball
-  const TURN_REVS = 0.5;                    // how much of the turning-through reaches the ball
-  const MAX_SPIN = 68;                      // rad/s (~650 rpm), approached softly
+  const liftModel = typeof module !== "undefined" && module.exports ? require("./lift.js") : FingerLift;
+  const rotationModel = typeof module !== "undefined" && module.exports ? require("./pad-motion.js") : PadMotion;
+  const ballMath = typeof module !== "undefined" && module.exports ? require("./balls.js") : Balls;
   const DEG = Math.PI / 180;
 
   // Grip-space axes (WebXR): -Z along the handle toward the thumb, +X out of the back of
@@ -101,8 +100,8 @@ const Release = (function () {
     };
   }
 
-  // Rotate about the grip's local Y (forearm) only. This leaves wrist motion,
-  // inclination and the player's actual lane direction untouched.
+  // Prior saves used a single yaw adjustment. Keep an angle for those
+  // clients, and accept the old number as a valid controller mount.
   function neutralAngle(q, hand) {
     const a = axes(q, hand);
     if (a.fingers[1] > -0.60) return null;
@@ -110,10 +109,56 @@ const Release = (function () {
   }
 
   function adjustGrip(q, angle, out) {
+    if (Array.isArray(angle)) {
+      const r = ballMath.multiply(q, angle);
+      for (let i=0; i<4; ++i) out[i]=r[i];
+      return out;
+    }
     const [x,y,z,w] = q, c = Math.cos(angle/2), s = Math.sin(angle/2);
     out[0] = x*c - z*s; out[1] = y*c + w*s;
     out[2] = z*c + x*s; out[3] = w*c - y*s;
     return out;
+  }
+
+  const inverseMount = ([x,y,z,w])=>[-x,-y,-z,w];
+  function mount(settings,hand){
+    if(!Number.isFinite(settings[hand]))return null;
+    const q=settings[hand+"Fit"];
+    if(Array.isArray(q)&&q.length===4&&q.every(Number.isFinite)&&Math.abs(1-Math.hypot(...q))<1e-5)return q;
+    return adjustGrip([0,0,0,1],settings[hand],[]);
+  }
+
+  // Resting beside the thigh, the virtual hand hangs with fingers down
+  // and palm towards the pins. Remove a *fixed local* handle rotation.
+  // A subsequent wrist turn therefore survives intact in world space.
+  // Input samples already include any previous correction. Undo it once.
+  function fitMount(tracker,t,hand,previous=null){
+    const samples=tracker.samples,last=samples.at(-1);
+    if(!last || last.t>t || t-last.t>.035)return null;
+    let from=last.t;
+    const sum=[0,0,0,0];
+    for(let i=samples.length-1;i>=0;i--){
+      const p=samples[i];
+      if(last.t-p.t>.14)break;
+      if(p.emulated||p.drifted||p.settling||p.piece!==last.piece||from-p.t>.035)return null;
+      const move=Math.hypot(...p.grip.map((v,k)=>v-last.grip[k]));
+      const dot=p.q.reduce((s,v,k)=>s+v*last.q[k],0);
+      if(move>.021 || Math.abs(dot)<Math.cos(2.5*DEG))return null;
+      for(let j=0;j<4;j++)sum[j]+=dot<0?-p.q[j]:p.q[j];
+      from=p.t;
+    }
+    const len=Math.hypot(...sum);
+    if(last.t-from<.09 || !Number.isFinite(len) || len<.5)return null;
+    const q=sum.map(v=>v/len);
+    const raw=previous?ballMath.multiply(q,inverseMount(previous)):q;
+    const yaw=neutralAngle(raw,hand);
+    if(yaw===null)return null;
+    const target=hand==="left"?Math.PI/2:-Math.PI/2;
+    const correction=adjustGrip(inverseMount(raw),target,[]);
+    // A quaternion and its negative represent the same mount.
+    const sign=correction[3]<0?-1:1;
+    const rotation=correction.map(x=>sign*x);
+    return {yaw,rotation,delta:previous?ballMath.multiply(inverseMount(previous),rotation):rotation};
   }
 
   // A held trigger arms one roll. Require an uninterrupted descending arc
@@ -138,10 +183,19 @@ const Release = (function () {
     return z < -1.45 && Math.abs(x) < -z * 0.65 && y >= z * 0.045 && y < -z * 0.38;
   }
 
-  function ballCenter(pos, quat, hand, out) {
+  function ballCenter(pos, quat, hand, out, angle=0) {
     const palm = axes(quat, hand).palm;
     out[0] = pos[0] + HOLD * palm[0]; out[1] = pos[1] + HOLD * palm[1]; out[2] = pos[2] + HOLD * palm[2];
+    if (angle) {
+      const delta=ballMath.rotate(quat,liftModel.pivot(hand,angle).delta);
+      for (let i=0;i<3;i++) out[i]+=delta[i];
+    }
     return out;
+  }
+
+  function attitude(quat, hand, inHand, angle=0) {
+    const q=angle?ballMath.multiply(quat,liftModel.pivot(hand,angle).q):quat;
+    return ballMath.multiply(q,inHand);
   }
 
   // Thumb and squeeze must part on separate tracked samples. A thumb lift
@@ -364,12 +418,70 @@ const Release = (function () {
     return out;
   }
 
+  // Interpolate analogue crossings between two valid samples. Digital
+  // edges have no sub-frame information, use the middle of their bracket.
+  function crossing(prev, now, from, to, level = LET_GO) {
+    if (!Number.isFinite(prev) || !Number.isFinite(from) || !Number.isFinite(to) ||
+        !(prev < now && now-prev <= FRESH && from >= level && to < level)) return now;
+    const u = from === 1 && to === 0 ? .5 : (from-level)/(from-to);
+    return prev + u*(now-prev);
+  }
+
+  // A controller can travel about a ball radius between XR samples.
+  // Reconstruct the pose at separation on a continuous track. Do not
+  // interpolate through reacquisition jumps or an extended tracking gap.
+  function separation(samples, opened) {
+    const last = samples.at(-1);
+    if (!(opened < last.t)) return last;
+    let i = samples.length-1;
+    while (i > 0 && samples[i-1].t >= opened) i--;
+    const a = samples[i-1], b = samples[i];
+    if (!a || a.piece !== b.piece || b.t-a.t > FRESH || b.t <= a.t || b.t === opened) return b;
+    const u = (opened-a.t)/(b.t-a.t);
+    const lerp = (p,q,s=1) => p.map((x,k)=>x+u*(s*q[k]-x));
+    const dot = a.q.reduce((v,x,k)=>v+x*b.q[k],0);
+    const q = lerp(a.q,b.q,dot<0?-1:1), norm = Math.hypot(...q);
+    return {t:opened, piece:b.piece, grip:lerp(a.grip,b.grip), q:q.map(x=>x/norm),
+      w:a.w && b.w ? lerp(a.w,b.w) : null};
+  }
+
+  // Only the short centre trace used to inspect this one throw survives
+  // the tracker. Discard a whole segment on a tracking jump or a stale
+  // pose. Missing samples must never be presented as a recorded swing.
+  function heldPath(tracker,r,hand,radius=RADIUS) {
+    const path=[{t:0,p:[r.x,r.y,r.z]}];
+    let piece;
+    for(let i=tracker.samples.length-1;i>=0;i--){
+      const a=tracker.samples[i],t=a.t-r.sampledAt;
+      if(t>FRESH)continue;
+      if(piece===undefined)piece=a.piece;
+      if(a.piece!==piece||a.emulated||a.settling||a.drifted||a.angle==null)return null;
+      if(t>-.004)continue;
+      const p=ballCenter(a.grip,a.q,hand,[],a.angle);
+      p[0]+=a.rigX;p[2]+=a.rigZ;
+      p[1]=Math.max(p[1],radius);
+      const end=path[0],dt=end.t-t;
+      const delta=end.p.map((x,j)=>x-p[j]);
+      if(!(dt>0&&dt<=FRESH&&Math.hypot(...delta)<.045+dt*15))return null;
+      if(t<=-.1+1e-8){
+        // Keep no location from before the inspection window.
+        path.unshift({t:-.1,p:p.map((x,j)=>x+delta[j]*(-.1-t)/dt)});
+        return path.length>=5?path:null;
+      }
+      path.unshift({t,p});
+    }
+    return null;
+  }
+
   function compute(tracker, opts) {
     const all = tracker.samples, last = all[all.length - 1];
-    const radius = opts.radius || 0.1086;
+    const radius = opts.radius || RADIUS;
     if (!last) return { x: 0, y: radius, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 };
-    const c = ballCenter(last.grip, last.q, opts.hand, [0, 0, 0]);
-    const out = { x: c[0], y: Math.max(radius + 0.005, c[1]), z: c[2], vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 };
+    const at = separation(all,opts.opened);
+    const c = ballCenter(at.grip, at.q, opts.hand, [0, 0, 0], opts.angle);
+    const out = { x: c[0], y: Math.max(radius, c[1]), z: c[2], vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 };
+    out.sampledAt = at.t;
+    out.handPose = at.q.slice();
     const motion = measure(tracker, opts.opened);
     if (!motion) return out;
     const mv = motion.v, wristSpeed = Math.hypot(mv[0], mv[2]);
@@ -383,34 +495,70 @@ const Release = (function () {
     out.vy = Math.max(-MAX_DROP, Math.min(MAX_RISE, mv[1] / wristSpeed)) * speed;
 
     // ---- spin -----------------------------------------------------------------
-    const spin = all.filter(function (p) { return last.t - p.t <= SPIN_WINDOW; });
+    // Reacquisition can displace the wrist even when the inertial rotation
+    // track stayed continuous. Reject orientation gaps or implausible jumps
+    // independently, so a short, noisy translation cannot erase the turn.
+    const spin = [at];
+    for (let i=all.length-1;i>=0;i--) {
+      const p=all[i], next=spin[0];
+      if (p.t>=at.t) continue;
+      const dt=next.t-p.t;
+      if (at.t-p.t>SPIN_WINDOW || dt<=0 || dt>FRESH ||
+          (p.piece!==next.piece && Math.hypot(...turnBetween(p,next))>70)) break;
+      spin.unshift(p);
+    }
+    // Trapezoidal weights avoid overweighting an interpolated last pose
+    // that may be only a fraction of a millisecond from its neighbour.
+    const span=at.t-spin[0].t;
+    const weights=spin.map((p,i)=>span ?
+      ((spin[i+1]||p).t - (spin[i-1]||p).t)/(2*span) : 1);
     // Hand rotation: the runtime's gyro where reported, else the orientation change across the window.
     let wh;
     if (spin.every(function (p) { return p.w; })) {
       wh = [0, 0, 0];
-      for (const p of spin) for (let k = 0; k < 3; k++) wh[k] += p.w[k] / spin.length;
-    } else wh = turnBetween(spin[0], last);
+      for (let i=0;i<spin.length;i++) for (let k=0;k<3;k++) wh[k] += spin[i].w[k]*weights[i];
+    } else wh = turnBetween(spin[0], at);
     // Less what the arm's own arc accounts for: (v x a)/|v|^2 is how fast the path is turning.
     const ax = motion.acc[0], ay = motion.acc[1], az = motion.acc[2], vx = mv[0], vy = mv[1], vz = mv[2], v2 = vx * vx + vy * vy + vz * vz;
     const rel = [wh[0] - (vy * az - vz * ay) / v2, wh[1] - (vz * ax - vx * az) / v2, wh[2] - (vx * ay - vy * ax) / v2];
 
     // Where the hand is: the handle's heading seen from above, averaged over the window.
     let hx = 0, hz = 0;
-    for (const p of spin) { const r = axes(p.q, opts.hand).roll; hx += r[0]; hz += r[2]; }
-    const a = axes(last.q, opts.hand), f = a.fingers, r0 = a.roll, side = opts.hand === "left" ? -1 : 1;
+    for (let i=0;i<spin.length;i++) {
+      const r = axes(spin[i].q, opts.hand).roll;
+      hx += r[0]*weights[i]; hz += r[2]*weights[i];
+    }
+    const a = axes(at.q, opts.hand), f = a.fingers, r0 = a.roll, side = opts.hand === "left" ? -1 : 1;
     // Turning through: rotation about the forearm toward the hook side (rad/s).
     const turn = -(rel[0] * f[0] + rel[1] * f[1] + rel[2] * f[2]) * side;
 
-    const mode = opts.twoHanded ? "two" : "one";
     const snap = Math.max(0, -(rel[0] * r0[0] + rel[1] * r0[1] + rel[2] * r0[2]));   // uncocking turns the hand against the roll-off
-    const lift = LIFT[mode] * speed / radius + SNAP[mode] * snap + TURN_REVS * Math.abs(turn);
-    const w = lift / Math.pow(1 + Math.pow(lift / MAX_SPIN, 4), 0.25);
     const axis = rollAxis(hx, hz, dirX, dirZ, turn, opts.hand);
+    return finishRelease(out,opts,at.q,axis,speed,snap,turn);
+  }
+
+  // Both a tracked delivery and a controlled experiment enter the same
+  // calculation once hand attitude, axis, speed and wrist action are known.
+  function finishRelease(out,opts,pose,axis,speed,snap,turn) {
+    const radius=opts.radius||RADIUS;
+    // The marked cover stays in exactly the attitude the hand imparted.
+    // Use the core inertia about the actual axis in that orientation.
+    let localAxis;
+    if (opts.inHand) {
+      out.q = attitude(pose,opts.hand,opts.inHand,opts.angle);
+      out.preservePose = true;
+      const [x,y,z,w] = out.q;
+      localAxis = ballMath.rotate([-x,-y,-z,w],axis);
+    }
+    out.lift = liftModel.estimate({speed,snap,turn,radius,ball:opts.ball,mass:opts.mass,
+      localAxis,twoHanded:opts.twoHanded,noThumb:opts.noThumb,lead:opts.thumbLead,contact:opts.contact});
+    const w = out.lift.rate;
     out.wx = w * axis[0]; out.wy = w * axis[1]; out.wz = w * axis[2];
+    if(opts.ball&&out.q&&!opts.prescribedStart)rotationModel.tracked(out,opts.ball,opts.hand,axis);
     return out;
   }
 
-  return { rollOff, neutralAngle, adjustGrip, swingBottom, LET_GO: LET_GO, WAIT: SPEED_WINDOW, ballCenter: ballCenter, createTracker: createTracker, track: track, reset: reset, ready: ready, compute: compute, spinAxis: spinAxis };
+  return { heldPath, crossing, rollOff, mount, fitMount, neutralAngle, adjustGrip, swingBottom, attitude, LET_GO, WAIT:SPEED_WINDOW, ballCenter, createTracker, track, reset, ready, compute, spinAxis, rollAxis, finishRelease };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = Release;

@@ -1,4 +1,4 @@
-import { venue } from "./venue.js";
+import { venue, boulevard, melody } from "./venue.js";
 // Starlite's painted wall panels and baked light spill. Canvas coordinates
 // here run in metres so the lamps, glow and trim line up in the room.
 const [coral, mint, amber, ivory] = venue.colors;
@@ -22,149 +22,190 @@ function star(c, x, y, r, color) {
   c.fill(); c.restore();
 }
 
-function emblem(c, x, y, size, flip) {
-  if (venue.motif === "music") {
-    c.save(); c.translate(x,y); c.scale(size,size);
-    c.rotate(-0.18);
-    for (let j=0;j<5;j++) {
-      c.fillStyle = mint; c.fillRect(-1.42, j*0.19-0.32,2.84,0.024);
+// A separate strip for each wall allows lettering to read correctly when
+// the same architecture is approached from opposite ends of the room.
+export function houseArt(texture,front,back,width,height,pitch) {
+  const length=back-front;
+  let seed=19231;
+  const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  function tooth(c,w,h,strength){
+    const image=c.getImageData(0,0,w,h),p=image.data;
+    for(let i=0;i<p.length;i+=4){
+      const delta=(rnd()-.48)*strength-(rnd()<.016?strength*1.55:0);
+      for(let k=0;k<3;k++)p[i+k]+=delta;
     }
-    c.fillStyle = coral;
-    c.fillRect(-0.38,-0.59,1.02,0.18);
-    for (const u of [-0.38,0.56]) {
-      c.fillRect(u,-0.52,0.08,0.99);
-      c.beginPath(); c.ellipse(u-0.15,0.48,0.25,0.17,-0.27,0,Math.PI*2); c.fill();
+    c.putImageData(image,0,0);
+  }
+  const wall=texture(4096,896,(c,w,h)=>{
+    const L=length*100;
+    for(const side of [-1,1]){
+      c.save();c.translate(0,side<0?0:h/2);c.scale(w/L,h/660);
+      const at=z=>(side<0?back-z:z-front)*100;
+      c.fillStyle=venue.wall;c.fillRect(0,0,L,330);
+      // Painted wall panels, a continuous hardwood chair rail and kickboard.
+      for(let x=0;x<L;x+=60){
+        c.fillStyle="#00000013";c.fillRect(x,0,.75,234);
+        c.fillStyle="#ffffff15";c.fillRect(x+.75,0,.45,234);
+      }
+      c.fillStyle=boulevard?"#244168":melody?"#664256":"#422c20";c.fillRect(0,234,L,96);
+      for(let x=0;x<L;x+=10.6){
+        c.fillStyle=boulevard?"#325986":melody?"#804c61":"#845135";
+        c.fillRect(x,236,9.9,84);
+        c.globalAlpha=.33*rnd();
+        c.fillStyle="#130801";c.fillRect(x,235,10.4,85);c.globalAlpha=1;
+        for(let i=0;i<10;i++){
+          c.fillStyle=i%3?"#240d061c":"#ffbe9825";c.fillRect(x+rnd()*10,237+rnd()*22,.51,39+rnd()*26);
+        }
+      }
+      c.fillStyle="#272326";c.fillRect(0,320,L,10);
+      c.fillStyle="#00000052";c.fillRect(0,232,L,8);
+      if(boulevard){
+        c.fillStyle="#213f73";c.fillRect(0,202,L,4);
+        c.fillStyle="#235487";c.fillRect(0,209,L,13);
+      }else if(melody){
+        c.fillStyle="#ebd8be";c.fillRect(0,213,L,10);
+        for(let x=0;x<L;x+=10)for(let j=0;j<2;j++){
+          c.fillStyle="#351e2b";c.fillRect(x+j*5,213+j*5,5,5);
+        }
+        c.fillStyle="#ad283a";c.fillRect(0,204,L,5);
+      }else{
+        for(const [k,ink] of ["#a64034","#dc923d","#e3ca89"].entries()){
+          c.fillStyle=ink;c.fillRect(0,207+k*6,L,4.6);
+        }
+        for(const z of [-13.4,-7,-.6,5.8]){
+          const x=at(z);
+          for(let i=-3;i<=3;i++)star(c,x+i*23,85+i*4,Math.abs(i)===0?17:5,ivory);
+        }
+      }
+      const words=(x,y,label,size,width,ink,script)=>{
+        c.fillStyle=ink;c.textBaseline="middle";c.textAlign="center";
+        c.font=script?"italic 900 "+size+"px Georgia,serif":"900 "+size+"px Arial,sans-serif";
+        c.fillText(label,x,y,width);
+      };
+      if(boulevard){
+        words(at(-10.2),84,"Welcome to",37,224,"#2f3748",true);
+        words(at(-10.2),134,"BOULEVARD BOWL",39,276,"#15528b");
+        words(at(-.6),120,"S C H E N E C T A D Y",32,268,"#254575");
+      }else if(melody){
+        for(const z of [-10.2,-.6]){
+          const x=at(z);
+          c.fillStyle="#272427";c.fillRect(x-126,65,252,88);
+          c.fillStyle="#dba046";c.fillRect(x-126,65,252,4);
+          words(x,100,"MELODY  LANES",30,226,"#ffdd59");
+          words(x,131,"S U N S E T    P A R K",11,205,"#f9edd1");
+        }
+      }else{
+        for(const z of [-10.2,-.6]){
+          const x=at(z);
+          c.save();c.translate(x,115);c.rotate(-.055);
+          words(0,4,"Starlite",63,233,"#14272b",true);
+          words(0,0,"Starlite",63,233,"#f4dbab",true);
+          words(0,44,"L  A  N  E  S",18,188,"#e0aa6b");
+          star(c,105,-39,12,amber);star(c,122,-13,4,ivory);c.restore();
+        }
+        for(const z of [-13.4,-7,2.6]){
+          const x=at(z);
+          for(let i=-1;i<=1;i++){
+            c.fillStyle=i===0?"#f5d39c":"#bd673b";
+            c.beginPath();
+            c.moveTo(x+i*38-27,111);c.lineTo(x+i*38+27,136);
+            c.lineTo(x+i*38-27,159);c.lineTo(x+i*38+5,136);c.fill();
+          }
+        }
+      }
+      c.restore();
     }
-    star(c,1.08,-0.58,0.18,amber);
-    c.restore(); return;
-  }
-  if (venue.motif === "chevron") {
-    c.save(); c.translate(x,y); c.scale(size*flip,size);
-    for (const [i,color] of [mint,ivory,coral].entries()) {
-      const u = i*0.47-0.81;
-      c.strokeStyle=color; c.lineWidth=0.27;
-      c.beginPath(); c.moveTo(u,-0.61); c.lineTo(u+0.53,0); c.lineTo(u,0.61); c.stroke();
+    tooth(c,w,h,12);
+  });
+  const ceiling=texture(1024,3072,(c,w,h)=>{
+    c.save();c.scale(w/width,h/length);
+    const dx=width/16,dy=1.20;
+    c.fillStyle=boulevard?"#918b7d":"#22232a";c.fillRect(0,0,width,length);
+    for(let x=0;x<width-.001;x+=dx)for(let y=0;y<length;y+=dy) {
+      c.fillStyle=back-y>-.85?venue.above:venue.ceiling;
+      c.fillRect(x+.008,y+.009,dx-.016,dy-.017);
+      c.fillStyle="rgba(20,13,9,"+rnd()*.077+")";
+      c.fillRect(x+.014,y+.015,dx-.027,dy-.028);
+      c.strokeStyle="#ffffff35";c.lineWidth=.006;c.strokeRect(x+.012,y+.014,dx-.022,dy-.021);
     }
-    star(c,1.15,0,0.24,amber);
-    c.restore(); return;
+    c.restore();tooth(c,w,h,21);
+  });
+  return {wall,ceiling};
+}
+
+
+export function marquee(c,w,h,lanes) {
+  const section=w/lanes.length;
+  c.fillStyle="#171819";c.fillRect(0,0,w,h);
+  c.textAlign="center";c.textBaseline="middle";
+  function polygon(color,...points){
+    c.fillStyle=color;c.beginPath();
+    for(const [x,y] of points)c.lineTo(x,y);
+    c.closePath();c.fill();
   }
-  c.save(); c.translate(x, y); c.scale(flip * size, size);
-  for (const [i, color] of [coral, amber, ivory, mint].entries()) {
-    c.fillStyle = color; c.beginPath();
-    c.moveTo(-3.2, -0.92 + i * 0.26); c.lineTo(0, -0.44 + i * 0.23);
-    c.lineTo(0, -0.24 + i * 0.23); c.fill();
-  }
-  function disk(x, y, r, color) {
-    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = color; c.fill();
-  }
-  disk(0, 0, 0.53, ivory); disk(0, 0, 0.48, "#28274a");
-  disk(-0.21, -0.16, 0.066, ivory); disk(-0.015, -0.26, 0.066, ivory); disk(0.06, -0.014, 0.08, ivory);
-  for (const [px, py, a] of [[1.26,-0.15,0.96],[0.63,-0.48,0.38],[0.85,0.37,1.87]]) {
-    c.save(); c.translate(px, py); c.rotate(a);
-    c.fillStyle = ivory; c.beginPath(); c.moveTo(-0.1,0.48);
-    c.bezierCurveTo(-0.3,0.18,-0.03,-0.04,-0.075,-0.28);
-    c.bezierCurveTo(-0.18,-0.58,0.18,-0.58,0.075,-0.28);
-    c.bezierCurveTo(0.03,-0.04,0.3,0.18,0.1,0.48); c.fill();
-    c.fillStyle = "#e93a45"; c.fillRect(-0.08,-0.21,0.16,0.046); c.fillRect(-0.08,-0.14,0.16,0.035);
+  for(const [i,lane] of lanes.entries()){
+    const x=(i+.5)*section;
+    c.save();c.translate(x,0);c.beginPath();c.rect(-section*.5+3,7,section-6,216);c.clip();
+    c.fillStyle=boulevard?"#b69668":melody?"#691f2b":"#163939";c.fillRect(-220,0,440,230);
+    if(boulevard){
+      for(let j=0;j<200;j++){
+        c.fillStyle=j%3?"#643e2327":"#fff6c43f";c.fillRect(-214,j*1.25,428,.66);
+      }
+      for(const [j,col] of ["#403329","#faf5dd","#26476e","#458bb5","#79c0d2"].entries()) {
+        const v=176-j*15;
+        polygon(col,[-v,32+8*j],[v,32+8*j],[0,212-j*11]);
+      }
+      star(c,0,96,31,"#ffefd3");
+    }else if(melody){
+      for(let j=-4;j<5;j++) {
+        const v=j*105;
+        polygon(j%2?"#bf3e30":"#90222a",[v-125,222],[v-60,223],[v+166,0],[v+110,0]);
+      }
+      for(let a=0;a<5;a++){
+        c.strokeStyle="#ffb327";c.lineWidth=2;c.beginPath();
+        c.moveTo(-252,142+9*a);c.lineTo(260,44+a*9);c.stroke();
+      }
+      c.save();c.translate(0,97);c.rotate(-.18);c.scale(88,88);
+      c.fillStyle=ivory;c.fillRect(-.36,-.55,.82,.13);
+      for(const dx of [-.36,.37]){
+        c.fillRect(dx,-.55,.09,.98);c.beginPath();c.ellipse(dx-.12,.42,.21,.14,-.28,0,Math.PI*2);c.fill();
+      }
+      c.restore();
+    }else{
+      for(const sign of [-1,1]){
+        c.save();c.scale(sign,1);
+        for(const [j,col] of ["#ae3c2a","#e28a35","#efd397"].entries()){
+          const y=j*25;
+          polygon(col,[0,207-y],[236,95-y],[236,77-y],[0,189-y]);
+        }
+        c.restore();
+      }
+      c.beginPath();c.arc(0,110,76,0,Math.PI*2);c.fillStyle="#14292e";c.fill();
+      c.strokeStyle=amber;c.lineWidth=4;c.stroke();
+      star(c,0,110,48,ivory);
+      for(const sign of [-1,1])star(c,sign*106,55,15,amber);
+    }
+    const fall=c.createLinearGradient(0,0,0,225);
+    fall.addColorStop(0,"#00000077");fall.addColorStop(.22,"#fff5ce26");fall.addColorStop(.75,"#ffffff00");fall.addColorStop(1,"#00000088");
+    c.fillStyle=fall;c.fillRect(-221,0,442,230);
     c.restore();
+    c.fillStyle=lane===0?"#f8d487":"#fff2cd";c.font="900 65px Arial";c.fillText(lane+13,x,271);
+    for(const sign of [-1,1]){
+      c.fillStyle=sign>0?"#352e29":"#e15c37";c.beginPath();c.arc(x+sign*111,271,7,0,Math.PI*2);c.fill();
+      if(sign<0)pool(c,x-111,271,54,36,coral,.35);
+    }
   }
-  star(c, 0.36, -0.59, 0.18, amber); star(c, 1.68, 0.19, 0.13, mint); c.restore();
+  c.fillStyle="#c8b599";c.fillRect(0,224,w,6);
+  // Illuminated centre sign set into the fascia.
+  c.fillStyle=boulevard?"#faf7e7":melody?"#191821":"#112b2c";
+  c.beginPath();c.roundRect(w/2-382,18,764,191,18);c.fill();
+  c.strokeStyle=boulevard?"#365374":"#d6aa68";c.lineWidth=4;c.stroke();
+  c.fillStyle=boulevard?"#28538a":melody?"#ffdc58":"#ffeac7";
+  c.font=boulevard||melody?"900 86px Arial,sans-serif":"italic 900 110px Georgia,serif";
+  c.fillText(boulevard||melody?venue.name.toUpperCase():venue.name,w/2,119,701);
 }
 
-export function houseArt(texture, front, back, width, height, pitch) {
-  const length = back - front;
-  const wall = texture(4096, 512, (c, w, h) => {
-    c.scale(w / length, h / height);
-    const g = c.createLinearGradient(0, 0, 0, height);
-    for (const [y, color] of [[0,"#171627"],[0.12,"#32314c"],[0.37,"#131830"],[0.65,"#26243a"],[0.7,"#12111d"],[1,"#080812"]]) g.addColorStop(y,color);
-    c.fillStyle = g; c.fillRect(0,0,length,height);
-    for (let x = 0; x < length; x += 0.09) {
-      c.fillStyle = "#482d31"; c.fillRect(x,2.36,0.078,0.8);
-      c.fillStyle = "#976047"; c.fillRect(x,2.36,0.009,0.8);
-      c.fillStyle = "#ffffff09"; c.fillRect(x,0,0.01,2.33);
-    }
-    // The continuous racing stripes sweep up and over each mural.
-    for (const [i, color] of [coral, "#fd8047", amber, ivory, mint].entries()) {
-      c.strokeStyle = color; c.lineWidth = 0.063; c.beginPath();
-      for (let x = 0; x <= length + 0.04; x += 0.04) {
-        const y = 1.34 + 0.55 * Math.sin((x + front + 0.6) * Math.PI / 3.2) + i * 0.08;
-        c.lineTo(x, y);
-      }
-      c.stroke();
-    }
-    for (let z = -15; z < back - 2; z += 3.2) {
-      const x = z - front;
-      pool(c,x,1.55,0.74,1.1,"#fd742c",0.55);
-      pool(c,x,1.55,0.32,0.58,"#ffa644",0.58);
-      pool(c,x,2.56,0.92,0.48,"#e06820",0.22);
-      star(c,x + 1.32,0.58,0.2,amber); star(c,x + 1.67,0.39,0.08,ivory);
-      star(c,x - 0.67,1.96,0.09,ivory);
-    }
-    for (let z = -13.4; z < 7; z += 6.4) {
-      const x = z - front;
-      c.fillStyle="#1b1a34"; c.beginPath(); c.ellipse(x,1.48,1.38,0.83,-0.18,0,Math.PI*2); c.fill();
-      c.lineWidth=0.016; c.strokeStyle=amber; c.stroke();
-      emblem(c,x - 0.26,1.58,0.83,1);
-    }
-    for (let x=0; x<length; x+=0.65) {
-      pool(c,x,0.12,0.88,0.55,"#7748ee",0.32);
-      pool(c,x,2.34,0.8,0.2,"#fe7136",0.32);
-    }
-  });
-  const ceiling = texture(512, 1536, (c, w, h) => {
-    // The ceiling faces down. Its upper edge in the texture is toward the seats.
-    c.scale(w / width, h / length);
-    c.fillStyle = venue.ceiling; c.fillRect(0,0,width,length);
-    for (let x=0; x<width; x+=0.6) for (let y=0; y<length; y+=0.6) {
-      c.strokeStyle = "#101222"; c.lineWidth=0.012; c.strokeRect(x,y,0.6,0.6);
-    }
-    for (const x of [0,width]) for (let y=0; y<length; y+=1.1)
-      pool(c,x,y,1.8,1.6,x ? "#1688a8" : "#ad235f",0.44);
-    for (const z of [9,6.6,3.8,1.4,-5.2,-7.8,-10.4,-13,-15.6]) {
-      const y = back - z;
-      for (let l=-2; l<=2; l++) {
-        const x = width / 2 + l*pitch;
-        pool(c,x,y,1.2,1.1,"#ffab66",z>0 ? 0.42 : 0.25);
-        pool(c,x,y,0.86,0.35,"#ffdd9e",0.55);
-      }
-    }
-  });
-  return { wall, ceiling };
-}
 
-export function marquee(c, w, h, lanes) {
-  const g=c.createLinearGradient(0,0,0,h);
-  g.addColorStop(0,"#1c163b"); g.addColorStop(0.6,"#361539"); g.addColorStop(1,"#0b102b");
-  c.fillStyle=g; c.fillRect(0,0,w,h);
-  for (const side of [-1,1]) {
-    pool(c,w/2+side*740,118,520,240,side<0?"#ad183e":"#08678a",0.85);
-    for (const [i,color] of [coral,"#ff8044",amber,ivory,mint].entries()) {
-      c.lineWidth=16; c.strokeStyle=color; c.beginPath(); c.moveTo(w/2+side*1080,64+i*22);
-      c.bezierCurveTo(w/2+side*780,32+i*22,w/2+side*690,234+i*8,w/2+side*300,185+i*9); c.stroke();
-    }
-    emblem(c,w/2+side*725,122,109,-side);
-    star(c,w/2+side*490,74,44,amber); star(c,w/2+side*382,146,20,ivory);
-  }
-  c.textAlign="center"; c.textBaseline="middle";
-  c.font=venue.motif === "chevron" ? "italic 900 104px Arial" : "italic 900 124px Georgia, serif"; c.shadowColor="#ff245b"; c.shadowBlur=32;
-  c.fillStyle="#ff3a5f"; c.fillText(venue.name,w/2,113,770);
-  c.fillStyle="#fff2d7"; c.fillText(venue.name,w/2,105,770); c.shadowBlur=0;
-  c.fillStyle="#100d20"; c.fillRect(0,226,w,94);
-  c.fillStyle=coral; c.fillRect(0,226,w,6);
-  c.font="900 62px Arial";
-  lanes.forEach((lane,i)=>{
-    const x=(i+0.5)*w/lanes.length;
-    const color=lane===0?amber:ivory;
-    pool(c,x,270,165,54,color,0.35);
-    c.fillStyle=color; c.fillText(13+lane,x,275);
-    for(const side of [-1,1]) for(let k=0;k<5;k++) {
-      c.fillStyle=k===4?amber:color; c.fillRect(x+side*(80+k*20)-4,266,8,8);
-    }
-  });
-}
-
-// One painted backdrop behind the counters. Deep shelves, counter tops and
-// everything seen up close sit in front of it in the scene.
 export function concourseWall(c, w, h) {
   c.scale(w/1960,h/660);
   c.fillStyle="#321d29"; c.fillRect(0,0,1960,660);
@@ -205,4 +246,96 @@ export function concourseWall(c, w, h) {
     c.font="bold 11px Arial"; c.fillStyle=ivory; c.fillText(i+5,x+28,y+63);
   }
   for (let x=0;x<1960;x+=36) pool(c,x,36,64,94,"#ff9961",0.22);
+}
+
+// A three-metre repeat, with the weave substantially finer than the motif.
+// The flecks in the Schenectady floor are chips in a warm terrazzo base.
+export function floorFinish(c,w,h){
+  let seed=11073;
+  const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  c.fillStyle=boulevard?"#b5afa3":melody?"#39323b":"#313139";
+  c.fillRect(0,0,w,h);
+  if(boulevard){
+    for(let i=0;i<46540;i++){
+      const x=rnd()*w,y=rnd()*h,s=.56+Math.pow(rnd(),3)*3.86;
+      c.fillStyle=["#867b6c","#f8ebd6","#444549","#796858","#d5cbb7","#b5a896"][i%6];
+      c.globalAlpha=.58+rnd()*.36;
+      c.beginPath();c.moveTo(x-s,y);c.lineTo(x-.7*s,y-s);
+      c.lineTo(x+s,y-s*rnd());c.lineTo(x+.4*s,y+s);c.fill();
+    }
+    c.globalAlpha=.54;
+    for(let i=0;i<3;i++){
+      c.fillStyle="#685f50";c.fillRect(0,i*h/3,w,1.2);c.fillRect(i*w/3,0,1.2,h);
+    }
+  }else{
+    for(let i=0;i<6;i++)for(let j=0;j<6;j++){
+      c.fillStyle=(i+j)%2?"#111216":"#ffffff";
+      c.globalAlpha=melody?.035:.014;c.fillRect(i*w/6,j*h/6,w/6,h/6);
+    }
+    for(let i=0;i<162;i++){
+      const atX=rnd()*w,atY=rnd()*h,a=rnd()*6.28;
+      const shade=venue.colors[i%4];
+      c.globalAlpha=.14+rnd()*.36;
+      for(const x of [atX,atX<w/2?atX+w:atX-w])for(const y of [atY,atY<h/2?atY+h:atY-h]){
+        if(x<-80||x>w+80||y<-80||y>h+80)continue;
+        c.save();c.translate(x,y);c.rotate(a);
+        c.strokeStyle=c.fillStyle=shade;c.lineWidth=1.7;
+        if(i%7===0){
+          for(const r of [29,34,39]){
+            c.beginPath();c.arc(0,0,r,.45,2.56);c.stroke();
+          }
+        }else if(i%3===0){
+          if(melody)c.fillRect(-5,-2,10,4);
+          else star(c,0,0,i%2?8:12,shade);
+        }else {
+          c.beginPath();c.moveTo(-17,0);c.lineTo(-9,5);
+          c.lineTo(0,-5);c.lineTo(11,2);c.lineTo(18,0);c.stroke();
+        }
+        c.restore();
+      }
+    }
+  }
+  c.globalAlpha=1;
+  const img=c.getImageData(0,0,w,h),p=img.data;
+  for(let j=0,i=0;j<h;j++)for(let k=0;k<w;k++,i+=4){
+    const speck=rnd()-.5;
+    const grain=boulevard?speck*36:speck*43+((k+j)%2-0.5)*11+(rnd()<.025?49:0);
+    for(let n=0;n<3;n++)p[i+n]+=grain;
+  }
+  c.putImageData(img,0,0);
+}
+
+// Above the masking units are framed club pennants and perforated slats.
+// These are original house decorations, with no real results or sponsors.
+export function header(c,w,h){
+  const base=boulevard?"#dbd8ca":melody?"#483345":"#3e443f";
+  c.fillStyle=base;c.fillRect(0,0,w,h);
+  for(let x=0;x<w;x+=11){
+    c.fillStyle="#1515195c";c.fillRect(x,0,3,h);
+    c.fillStyle="#f9dfaf27";c.fillRect(x+3,0,1,h);
+    c.fillStyle="#1212128e";
+    for(let y=3;y<h;y+=5)c.fillRect(x+5,y,2,2);
+  }
+  const shadow=c.createLinearGradient(0,0,0,h);
+  shadow.addColorStop(0,"#0609149c");shadow.addColorStop(.52,"#06091432");shadow.addColorStop(1,"#06091499");
+  c.fillStyle=shadow;c.fillRect(0,0,w,h);
+  c.textAlign="center";c.textBaseline="middle";
+  for(let i=0;i<5;i++){
+    const x=(i+.5)*w/5;
+    const blue=boulevard?"#294770":melody?"#36213b":"#123736";
+    const other=boulevard?"#e2dec4":melody?"#94402f":"#803c28";
+    const ink=i%2&&boulevard?"#24406c":"#eedcb3";
+    c.save();c.translate(x,42);
+    c.fillStyle="#0908099e";c.fillRect(-124,6,252,123);
+    c.fillStyle=i%2?other:blue;c.fillRect(-126,0,252,119);
+    c.strokeStyle=ink;c.lineWidth=2;
+    c.strokeRect(-119,6,238,105);
+    c.fillStyle=ink;c.font="italic 900 23px Georgia,serif";
+    c.fillText(["Youth League","Open Play","300 Club","Mixed Doubles","League Night"][i],0,72,202);
+    c.font="bold 11px Arial,sans-serif";
+    c.fillText("•   "+venue.name.toUpperCase()+"   •",0,95,188);
+    for(let k=-1;k<=1;k++)star(c,k*34,35,k?7:16,ink);
+    c.restore();
+    pool(c,x,244,w/8,133,boulevard?"#fff9df":"#ffe6bd",.34);
+  }
 }

@@ -1,37 +1,68 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta name="build" content="804ae8f7b9f1d938">
+<head><meta name="build" content="f5eec1b0406c3d7b">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Starlite Lanes — VR Bowling</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b0e1c'/%3E%3Ccircle cx='32' cy='34' r='20' fill='%2327d6c4'/%3E%3Ccircle cx='26' cy='26' r='3' fill='%230b0e1c'/%3E%3Ccircle cx='35' cy='24' r='3' fill='%230b0e1c'/%3E%3Ccircle cx='32' cy='34' r='3.4' fill='%230b0e1c'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/study.css" />
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
 </head>
-<body>
+<body class="loading">
+  <div id="preparing" role="status">Setting the pins…</div>
+  <script>
+    function loadFailed(){
+      const status=document.getElementById("preparing");
+      if(status && document.body.classList.contains("loading")){
+        status.textContent="Couldn’t load the alley. Check the connection and ";
+        const retry=document.createElement("a");
+        retry.href=location.href;retry.textContent="try again";
+        status.appendChild(retry);
+      }
+    }
+    window.addEventListener("error",loadFailed,{once:true});
+    window.addEventListener("unhandledrejection",loadFailed,{once:true});
+  </script>
   <canvas id="view"></canvas>
   <button id="close-menu">Close menu (M)</button>
 
   <div id="overlay">
-    <h1>Starlite Lanes</h1>
-    <p class="tag">Tenpin bowling &nbsp; ✦ &nbsp; Meta Quest</p>
-    <button id="enter-vr" disabled>Checking for a headset…</button>
-    <p id="vr-note"></p>
+    <div class="house">
+      <svg width="34" height="38" viewBox="0 0 34 38" aria-hidden="true">
+        <path fill="#f7c478" d="M13 3C14 16 15 19 27 20C15 21 14 24 13 37C12 24 11 21 0 20C11 19 12 16 13 3"/>
+        <path fill="#fff6dc" d="M27 0Q28 7 34 7Q28 8 27 15Q26 8 20 7Q26 7 27 0"/>
+      </svg>
+      <div><h1 id="house-name">Starlite Lanes</h1><span id="house-town"></span></div>
+      <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1L6 6L11 1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+      <select id="venue" aria-label="Bowling center" title="Change bowling center"></select>
+    </div>
+    <div id="game-controls">
+      <button id="enter-vr" disabled>Checking for a headset…</button>
+      <button id="setup-open" aria-controls="setup-sheet" aria-expanded="false">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6H7M11 6H18M2 14H11M15 14H18"/><circle cx="9" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg>
+        Setup</button>
+      <button id="open-menu" aria-keyshortcuts="M" title="Game, ball, practice and league menu (M)">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5H18M2 10H18M2 15H18"/></svg>
+        Menu</button>
+    </div>
+    <aside id="setup-sheet" hidden>
+      <div class="section-title"><h2>Alley setup</h2><button type="button" id="setup-close" aria-label="Close setup">×</button></div>
+      <p id="vr-note" role="status"></p>
     <button id="league-open">League night</button>
     <p id="league-info" aria-live="polite"></p>
-    <small id="save-state" role="status"></small>
-    <small id="offline"></small>
     <details class="how" id="grip-panel">
-      <summary>Grip &amp; release</summary>
+      <summary>Grip and release</summary>
       <label>Release mode
         <select id="release-mode">
           <option value="trigger">Index trigger</option>
           <option value="swing">Swing · automatic</option>
           <option value="roll">Roll off · thumb first</option>
           <option value="classic">Classic · either button</option>
+          <option value="fingers">No thumb · one hand</option>
         </select>
       </label>
       <p id="release-tip"></p>
@@ -45,7 +76,6 @@
       <div id="timing-results"></div>
       <button id="timing-download" hidden>Download timing JSON</button>
     </details>
-    <select id="venue" aria-label="Bowling center"></select>
     <details class="how">
       <summary>Bowler &amp; league backup</summary>
       <label>Bowler name <input id="player" maxlength="16" /></label>
@@ -57,53 +87,266 @@
     </details>
     <details class="how">
       <summary>How to bowl</summary>
-      <p><b>1. Pick up.</b> Wear the wrist strap. Grip the handle securely and follow your selected Grip &amp; release mode.</p>
-      <p><b>2. Line up.</b> Set your straight grip with B or Y on the free hand while holding the ball still by your side.</p>
-      <p><b>3. Roll.</b> Swing toward your arrow. Follow the instructions in Grip &amp; release. Keep holding the controller.</p>
+      <p><b>1. Pick up.</b> Wear the wrist strap. Grip the handle securely and follow your selected Grip and release mode.</p>
+      <p><b>2. Line up.</b> Let your arm hang by your thigh, facing the pins. Hold still in a comfortable grip and tap B or Y on the free hand. A pulse confirms the fit.</p>
+      <p><b>3. Roll.</b> Swing toward your arrow. Follow the instructions in Grip and release. Keep holding the controller.</p>
       <p>Turn your hand slightly from your straight position for hook. For two hands, hold the other trigger with that hand on the ball.</p>
-      <p>The monitor on your left calls every shot (pocket, high, light, the leave) and coaches the next one: where to stand and where to look. One to four bowlers, left- or right-handed, ten frames or spare practice; A / X opens the menu.</p>
+      <p>The monitor on your left calls every shot (pocket, high, light, the leave) and suggests where to stand and where to look. A / X opens the menu for one to four players, practice, or a match.</p>
     </details>
+
+      <small id="offline"></small>
+    </aside>
+    <small id="save-state" role="status"></small>
   </div>
 
-  <div id="look-controls">
-    <button type="button" id="watch-strike">Watch strike</button>
-    <button type="button" id="toggle-panels" aria-keyshortcuts="H">Hide panels (H)</button>
-    <button type="button" id="face-pins" hidden>Face pins (F)</button>
-    <span>Drag to look around</span>
+  <div id="look-controls" role="group" aria-label="Cameras and coaching">
+    <button type="button" id="watch-release" aria-keyshortcuts="L" title="See the ball leave the hand (L)">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M2 2L6 6M8 2L9 3M2 8L3 9M11 9h.1m2 .5h.1M11 11.3h.1"/></svg>Release lab</button>
+    <button type="button" id="watch-strike">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3L16 10L5 17Z"/></svg>Watch strike</button>
+    <button type="button" id="shot-card" title="Enlarge the coaching monitor (I)" aria-keyshortcuts="I">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="3" width="17" height="13" rx="2"/><path d="M6 12V10M10 12V6M14 12V8"/></svg>Shot card</button>
+    <button type="button" id="replay" disabled title="Replay your last shot (R)" aria-keyshortcuts="R">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8A7 7 0 1 1 4 14M3 3V8H8"/></svg>Replay</button>
+    <button type="button" id="face-pins" hidden aria-keyshortcuts="F">Face pins</button>
+    <button type="button" id="toggle-panels" aria-keyshortcuts="H" title="Hide panels (H)">Hide</button>
   </div>
 
-  <!-- Flat-screen controls: throw by numbers, for trying the physics without a headset. -->
-  <form id="bench" autocomplete="off">
-    <div class="who" id="bench-who"></div>
-    <div class="presets">
-      <button type="button" data-preset="stroker" title="Smooth and accurate: modest speed and revs">Stroker</button>
-      <button type="button" data-preset="cranker" title="Big revs, lots of hand round the ball">Cranker</button>
-      <button type="button" data-preset="two" title="Two-handed: highest revs, little tilt">Two-hand</button>
-      <button type="button" data-preset="straight" title="Barely hooks: the spare shot, or a beginner">Straight</button>
-    </div>
+  <form id="bench" autocomplete="off" aria-label="Desktop bowling controls">
+    <div id="fine" hidden>
+      <div class="section-title"><h2>Adjust delivery</h2><button type="button" id="fine-close" aria-label="Close delivery settings">×</button></div>
+      <div class="fine-grid">
     <label>Speed <output id="o-mph"></output><input id="i-mph" type="range" min="10" max="23" step="0.5" value="17" /></label>
-    <label>Revs <output id="o-rpm"></output><input id="i-rpm" type="range" min="0" max="600" step="10" value="350" /></label>
+    <label>Spin <output id="o-rpm"></output><input id="i-rpm" type="range" min="0" max="600" step="10" value="350" /></label>
     <label>Rotation <output id="o-rot"></output><input id="i-rot" type="range" min="-45" max="90" step="5" value="50" /></label>
     <label>Tilt <output id="o-tilt"></output><input id="i-tilt" type="range" min="0" max="35" step="1" value="12" /></label>
     <label>Laydown board <output id="o-board"></output><input id="i-board" type="range" min="1" max="39" step="0.5" value="26" /></label>
     <label>Angle out <output id="o-angle"></output><input id="i-angle" type="range" min="-3" max="7" step="0.1" value="2.9" /></label>
     <p class="aim" id="bench-aim"></p>
-    <div class="row">
-      <button id="throw" type="button">Throw (Enter)</button>
-      <button id="coach-line" type="button" title="Set the line the coach on the monitor asked for">Coach's line (C)</button>
+
+      </div>
+      <p class="keys">Board numbers start at your outside gutter. The pocket is at 17½. Positive angles aim toward that gutter.</p>
+      <button id="coach-line" type="button" title="Set the coach’s line (C)" aria-keyshortcuts="C">Apply coach’s line</button>
     </div>
-    <div class="row">
-      <button id="replay" type="button" disabled>Replay (R)</button>
-      <button id="open-menu" type="button">Menu (M)</button>
+    <div class="identity">
+      <div id="ball-icon" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div><div id="bench-who"></div><div id="bench-line"></div></div>
     </div>
-    <p class="keys">Boards count from your own outside gutter; the pocket is 17½. Angle out: degrees toward that gutter. Keys: Enter throw · C coach's line · M menu · N new game · arrows walk.</p>
+    <div id="queued-shot" hidden>
+      <div><b id="queued-name"></b><small id="queued-line"></small></div>
+      <button type="button" id="queued-cancel">Cancel</button>
+    </div>
+    <div class="presets" aria-label="Delivery style">
+      <button type="button" data-preset="stroker" title="A smooth, accurate line">Stroker<small>250 rpm</small></button>
+      <button type="button" data-preset="cranker" title="Bigger hook from farther inside">Cranker<small>390 rpm</small></button>
+      <button type="button" data-preset="two" title="Two hands and high spin">Two-hand<small>500 rpm</small></button>
+      <button type="button" data-preset="straight" title="For a straight spare shot">Straight<small>150 rpm</small></button>
+    </div>
+    <button type="button" id="tune" aria-controls="fine" aria-expanded="false">Adjust</button>
+    <button type="button" id="throw" title="Throw (Enter)" aria-keyshortcuts="Enter">Throw <span aria-hidden="true">↵</span></button>
   </form>
+
+  <dialog id="monitor" aria-label="Lane monitors">
+    <div class="section-title">
+      <div>
+        <button id="card-tab" aria-pressed="true">Shot card</button>
+        <button id="score-tab" aria-pressed="false">Scoreboard</button>
+      </div>
+      <button id="shut-monitor" aria-label="Close monitor">×</button>
+    </div>
+    <div id="monitor-content"></div>
+  </dialog>
+
+  <section id="studio" hidden aria-label="Release lab">
+    <aside id="study-controls" aria-label="Delivery settings">
+      <div class="study-brand"><span aria-hidden="true">✦</span> Release lab</div>
+      <label class="study-label" for="study-style">Delivery</label>
+      <select id="study-style"></select>
+      <div id="study-config">
+        <div id="study-side" role="group" aria-label="Bowling hand">
+          <button type="button" data-side="left" aria-pressed="false">Left hand</button>
+          <button type="button" data-side="right" aria-pressed="true">Right hand</button>
+        </div>
+        <div id="study-support" hidden>
+          <label><input type="checkbox" id="study-insert"> Use the thumb hole</label>
+          <button type="button" id="study-guide"></button>
+        </div>
+        <div id="study-model">
+          <div id="study-mode" role="group" aria-label="Release model">
+            <button id="study-fixed" type="button" aria-pressed="true">Set launch</button>
+            <button id="study-same" type="button" aria-pressed="false">Same swing</button>
+          </div>
+          <p id="study-mode-note"></p>
+          <div id="study-difference" hidden>
+            <table aria-label="Launch comparison">
+              <thead><tr><th scope="col">At exit</th><th scope="col">Usual</th><th scope="col">Now</th></tr></thead>
+              <tbody id="study-results"></tbody>
+            </table>
+            <p id="study-raised" role="status" hidden></p>
+          </div>
+        </div>
+        <div id="study-sliders"></div>
+        <details id="study-contact">
+          <summary>Fingertip contact</summary>
+          <div id="study-pads"></div>
+          <p id="study-line-now" hidden></p>
+          <figure id="study-force">
+            <figcaption>Modeled tangential force <b id="study-scale"></b></figcaption>
+            <svg id="study-traces" viewBox="0 0 220 86" aria-hidden="true">
+              <path stroke="#45615e" fill="none" d="M3 8 H217 M3 40 H217 M3 72 H217" stroke-dasharray="3 3" />
+              <path id="study-load-middle" class="digit-middle"/>
+              <path id="study-load-ring" class="digit-ring"/>
+              <path id="study-load-thumb" class="digit-thumb"/>
+              <path id="study-pressure-mark" stroke="#d2c3ff" stroke-dasharray="2 3" d="M0 5 V74"/>
+              <path id="study-load-clock" stroke="#f9f4e6" d="M0 5 V74"/>
+              <text x="3" y="85">−50 ms</text><text x="217" y="85" text-anchor="end">Exit</text>
+            </svg>
+            <input id="study-instant" type="range" min="-50" max="0" step="0.1" value="-25" aria-label="Time on the finger force graph in milliseconds before exit" />
+            <div><span>Middle <b id="study-middle"></b></span>
+              <span>Ring <b id="study-ring"></b></span>
+              <span>Thumb <b id="study-thumb"></b></span></div>
+            <p id="study-load-info" title="Total hand force upward, including the vertical component of each digit. The second value is the force through the mass centre alone.">
+              Upward <b id="study-up"></b> N <span>· from support <b id="study-carry"></b> N</span>
+            </p>
+            <button type="button" id="study-compare-speed">
+              <span><small id="study-compare-label">Thumb out</small><b><i id="study-compare-rate"></i> rpm</b></span>
+              <span aria-hidden="true">→</span>
+              <span><small>Fingers out</small><b><i id="study-exit-rate"></i> rpm</b></span>
+            </button>
+          </figure>
+          <div id="study-pad-buttons">
+            <button type="button" id="study-first">First finger out</button>
+            <button type="button" id="study-even">Reset</button>
+          </div>
+          <p class="study-note" id="study-pad-note"></p>
+        </details>
+        <details id="study-line">
+          <summary>Line and spare leave</summary>
+          <div id="study-aiming"></div>
+          <p class="study-note" id="study-convention"></p>
+          <label class="study-label" for="study-rack">Pins standing</label>
+          <select id="study-rack">
+            <option value="">Full rack</option>
+            <option>7</option>
+            <option>10</option>
+            <option>4-7</option>
+            <option>6-10</option>
+            <option>3-6-10</option>
+            <option>2-4-5-8</option>
+            <option>3-10</option>
+            <option>4-6</option>
+            <option>7-10</option>
+          </select>
+        </details>
+        <p class="study-note" id="study-prediction"></p>
+      </div>
+      <p class="study-note" id="study-origin"></p>
+      <button id="study-done" type="button">View delivery</button>
+    </aside>
+    <main id="study-view">
+      <header>
+        <button type="button" id="study-adjust" aria-controls="study-controls">Adjust</button>
+        <select id="study-viewpoint" aria-label="Camera">
+          <option value="side">Side view</option>
+          <option value="wide">Wide side</option>
+          <option value="thumb">Thumb side</option>
+          <option value="lip">Thumb close-up</option>
+          <option value="under">Finger view</option>
+          <option value="back">From behind</option>
+          <option value="top">Overhead</option>
+        </select>
+        <button type="button" id="study-zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" id="study-zoom-in" aria-label="Zoom in">+</button>
+        <button type="button" id="study-close">Back to lane</button>
+      </header>
+      <div id="study-orbit" aria-label="Release model. Drag to orbit and scroll to zoom.">
+        <div id="study-legend">
+          <span id="study-time"></span>
+          <h2 id="study-phase"></h2>
+          <span id="study-explain"></span>
+        </div>
+        <div id="study-clearance" title="Height of the bottom of the ball relative to the lane surface">
+          <span>Above lane</span><strong id="study-height"></strong> cm
+        </div>
+        <svg id="study-trajectory" viewBox="0 0 310 84" aria-label="Ball height from the downswing to the first roll">
+          <g stroke="#718e8f" stroke-width=".7"><path d="M8 60H302"/><path d="M106 7V62" stroke-dasharray="3 3"/></g>
+          <path id="study-usual" stroke="#ffcd81" stroke-dasharray="4 3" fill="none" stroke-width="1.5"/>
+          <path id="study-profile" stroke="#92dec9" fill="none" stroke-width="2"/>
+          <g id="study-compare-key" style="display:none">
+            <text x="150" y="12" text-anchor="end" fill="#ffcd81">Usual</text>
+            <text x="168" y="12" fill="#92dec9">Now</text>
+          </g>
+          <circle id="study-phase-dot" r="3.5" fill="#ffcd81"/>
+          <text x="8" y="78">−100 ms</text>
+          <text x="106" y="78" text-anchor="middle">Fingers out</text>
+          <text x="302" y="78" text-anchor="end">+200 ms</text>
+        </svg>
+        <div id="study-actions">
+          <button type="button" id="study-follow">Follow shot <span aria-hidden="true">↗</span></button>
+          <button type="button" id="study-use" title="Load this release for the next desktop delivery on the live lane">Use for next throw</button>
+        </div>
+        <span id="study-tip">Drag to orbit &nbsp; · &nbsp; Scroll to zoom</span>
+      </div>
+      <div id="study-transport">
+        <div class="study-metrics">
+          <div><small>Spin now</small><strong id="study-spin"></strong> rpm</div>
+          <div><small>At release</small><strong id="study-rpm"></strong> rpm</div>
+          <div><small title="Modeled torque about the starting roll axis, in the ball’s frame">Roll torque</small><strong id="study-torque"></strong> N·m</div>
+          <span class="study-flex"></span>
+          <button type="button" id="study-play">Play</button>
+          <select id="study-rate" aria-label="Playback speed">
+            <option value=".015625">1/64×</option>
+            <option value=".03125" selected>1/32×</option>
+            <option value=".0625">1/16×</option>
+            <option value=".125">1/8×</option>
+            <option value="1">1×</option>
+          </select>
+        </div>
+        <div id="study-track">
+          <div id="study-stages"></div>
+          <input id="study-scrub" type="range" min="-100" max="200" step=".1" value="-50" aria-label="Milliseconds from finger exit">
+        </div>
+        <div id="study-cues">
+          <button type="button" data-cue="load">Lift begins</button>
+          <button type="button" data-cue="thumb">Thumb out</button>
+          <button type="button" data-cue="exit">Fingers out</button>
+          <button type="button" data-cue="lane">Lane contact</button>
+        </div>
+      </div>
+    </main>
+    <section id="film" aria-label="Practice delivery" hidden>
+      <header>
+        <div><small id="film-title"></small><h2 id="film-phase"></h2><p id="film-detail"></p></div>
+        <button id="film-close" type="button">Back to release</button>
+      </header>
+      <div id="film-controls">
+        <div class="film-line">
+          <button type="button" id="film-play">Pause</button>
+          <span id="film-rate"></span>
+          <input id="film-scrub" type="range" min="0" max="10000" step="1" value="0" aria-label="Delivery timeline">
+          <span id="film-time"></span>
+        </div>
+        <div class="film-line" id="film-cues">
+          <button type="button" data-stage="lift">Finger lift</button>
+          <button type="button" data-stage="lane">On the lane</button>
+          <button type="button" data-stage="pins">At the pins</button>
+          <button type="button" data-stage="result">Result</button>
+        </div>
+      </div>
+    </section>
+  </section>
 
   <script src="js/lanespec.js"></script>
   <script src="js/rigid.js"></script>
   <script src="js/oil.js"></script>
   <script src="js/balls.js"></script>
-  <div id="replay-controls"><button id="view-switch">Switch view (V)</button> <button id="exit-replay">Exit (R)</button></div>
+  <div id="replay-controls">
+    <span id="replay-title"></span>
+    <input type="range" min="0" max="1000" value="0" id="replay-progress" aria-label="Replay position">
+    <button id="replay-pause">Pause</button>
+    <button id="view-switch">Switch view (V)</button>
+    <button id="exit-replay">Exit (R)</button>
+  </div>
   <script src="js/replay.js"></script>
   <script src="js/deck-contacts.js"></script>
   <script src="js/sim.js"></script>
@@ -115,7 +358,10 @@
   <script src="js/league.js"></script>
   <script src="js/match.js"></script>
   <script src="js/stats.js"></script>
+  <script src="js/lift.js"></script>
+  <script src="js/pad-motion.js"></script>
   <script src="js/release.js"></script>
+  <script src="js/study.js"></script>
   <script src="js/approach.js"></script>
   <script type="module" src="js/main.js"></script>
 </body>
