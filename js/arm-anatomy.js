@@ -72,7 +72,7 @@ const ArmAnatomy=(()=>{
   // The headset supplies a shoulder estimate and the controller anchors
   // the hand. Solve the arm toward that shoulder in the same grip frame
   // as the lens, without replaying its scripted pendulum over the player.
-  function tracked(hand,fore,upperGoal,outward,landmarks,shoulder){
+  function tracked(hand,fore,upperGoal,outward,landmarks,shoulder,hingeWrist,extension=0){
     const wrist=wristAxes(hand,fore);
     const {proximal,dorsal}=wrist;
     // Stabilise the hinge as the arm straightens. A little freedom to
@@ -90,7 +90,16 @@ const ArmAnatomy=(()=>{
     // joint toward the shoulder without changing its length or roll.
     const from=unit(sub(state.shoulder,state.elbow)),goal=sub(shoulder,state.elbow);
     if(length(goal)>1){
-      const to=unit(goal),h=state.axes[26];
+      let to=unit(goal);
+      const h=state.axes[26];
+      if(extension>0){
+        // Only the head and grip are tracked. Let the estimated shoulder
+        // follow the actual forearm through extension. Blend directions
+        // at the solved elbow so neither bone changes length.
+        const line=unit(sub(state.elbow,hingeWrist));
+        const aligned=Math.min(1,Math.max(0,(dot(line,to)-.55)/.3));
+        to=unit(mix(to,line,.65*extension*aligned*aligned*(3-2*aligned)));
+      }
       if(dot(from,to)>-.999){
         state.axes[26]=frame(state.elbow,carry(h.x,from,to),carry(h.y,from,to));
         state.shoulder=state.axes[26].at(...landmarks[2]);

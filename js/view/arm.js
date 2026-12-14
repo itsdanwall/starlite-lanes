@@ -183,12 +183,13 @@ export function trackedArm(T,mesh,side,first){
     // The moving glove climbs the ball during delivery. Treating that
     // as a shorter reach pulls the elbow back just as it should extend.
     const extension=(frame.reach||0)*T.MathUtils.smoothstep(d,.26,.44);
-    const height=bend+(Math.min(bend,.018)-bend)*extension;
+    const height=bend+(Math.min(bend,.005)-bend)*extension;
     elbow.copy(joint).addScaledVector(along,span).addScaledVector(pole,height);
     fore.subVectors(elbow,joint).normalize();
     upperDir.subVectors(shoulder,elbow).normalize();
     lateral.set(s*c,0,-s*sn);local(lateral);
-    const state=ArmAnatomy.tracked(frame.hand,fore.toArray(),upperDir.toArray(),lateral.toArray(),landmarks,p.copy(shoulder).multiplyScalar(1000).toArray());
+    const state=ArmAnatomy.tracked(frame.hand,fore.toArray(),upperDir.toArray(),lateral.toArray(),landmarks,
+      p.copy(shoulder).multiplyScalar(1000).toArray(),extension?p.copy(joint).multiplyScalar(1000).toArray():null,extension);
     const load=frame.load;
     const flex=Math.min(1,state.bend/.95);
     // The radius turns with the palm, the ulna with the elbow. Carry
