@@ -36,6 +36,8 @@ const ReleaseStudy = (function(){
   const rad=Math.PI/180;
   const smooth=t=>clamp(t)**2*(3-2*clamp(t));
 
+  // Keep the original pose and pad channels for recorded comparisons.
+  // The desktop lab now places each joint with HandMotion instead.
   // Position of the last thumb vertex at the mouth of the drilled cover,
   // measured between the seated glove (0) and the rim pose (1). Both
   // hands use the same mesh. Pose 2 has the thumb fully extended.

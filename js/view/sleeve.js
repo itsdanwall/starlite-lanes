@@ -1,8 +1,8 @@
 import { fabric } from "./grip-light.js";
 import { buildHand } from "./hand.js";
 // The inspection lens can see past the usual VR wrist fade. Sweep an
-// elliptical cloth sleeve from the strap through a modelled elbow. Parallel
-// transport avoids twisting the fabric as the wrist goes through vertical.
+// cloth sleeve around the same wrist and elbow used by the anatomy view.
+// Parallel transport keeps the fabric stable through vertical.
 let jersey;
 function weave(T){
   const c=document.createElement("canvas");
@@ -90,50 +90,72 @@ export function studyArm(T,scene,side,ball){
   const centre=new T.Vector3(),basis=new T.Vector3(),v=new T.Vector3(),last=new T.Vector3(),
     a=new T.Vector3(),b=new T.Vector3(),dir=new T.Vector3(),elbow=new T.Vector3(),up=new T.Vector3();
   const change=new T.Quaternion(),identity=new T.Quaternion();
-  const cuffs=Array.from({length:5},(_,i)=>{
-    const {q,delta}=FingerLift.wristFrame(i);
-    const pt=Balls.rotate(q,[.008,.039,.002]).map((x,i)=>x+delta[i]);
-    const axis=Balls.rotate(q,[0,1,0]),cross=Balls.rotate(q,[1,0,0]);
-    const vec=([x,y,z])=>new T.Vector3(s*x,y,z);
-    return {p:vec(pt),up:vec(axis),x:vec(cross).multiplyScalar(s)};
-  });
   function visible(value){tube.visible=mesh.visible=value;}
   visible(false);
-  function pose(p,q,value,t,guide=false,pads,cup=0){
+  function pose(view,sample,guide=false){
+    const {t}=sample;
     visible(true);
-    mesh.position.fromArray(p);mesh.quaternion.fromArray(q);glove.pose(value,pads,cup);
-    const i=Math.min(3,Math.floor(value)),u=value-i;
-    const c=cuffs[i],next=cuffs[i+1];
-    centre.lerpVectors(c.p,next.p,u).applyQuaternion(mesh.quaternion).add(mesh.position);
-    basis.lerpVectors(c.up,next.up,u).normalize().applyQuaternion(mesh.quaternion);
-    a.lerpVectors(c.x,next.x,u).applyQuaternion(mesh.quaternion);
-    a.addScaledVector(basis,-a.dot(basis)).normalize();
+    if(guide){
+      mesh.position.fromArray(sample.guide.p);mesh.quaternion.fromArray(sample.guide.q);
+    }else{
+      mesh.position.fromArray(sample.handP);mesh.quaternion.fromArray(sample.handQ);
+    }
+    const frame=glove.inspect(view,sample,guide);
+    if(frame){
+      centre.fromArray(frame.wrist).multiplyScalar(.001);
+      basis.fromArray(frame.up);
+      a.fromArray(frame.across);
+    }else{
+      centre.set(.008,.039,.002);basis.set(0,1,0);a.set(1,0,0);
+    }
+    centre.x*=s;basis.x*=s;a.x*=s;a.multiplyScalar(s);
+    centre.applyQuaternion(mesh.quaternion).add(mesh.position);
+    basis.applyQuaternion(mesh.quaternion);
+    a.applyQuaternion(mesh.quaternion);
     last.copy(basis);
     // Aim back up the arm from the wrist joint. The palm can finish
     // over the cover while the forearm still trails the moving ball.
-    const sway=T.MathUtils.clamp(t*8,-.63,1.01);
-    elbow.set(s*(guide?.51:.051),.93,guide?.38:sway+.32).normalize();
-    const turn=basis.angleTo(elbow);
-    if(turn>1.36){
-      change.setFromUnitVectors(basis,elbow);
-      change.slerp(identity,1-1.36/turn);
-      elbow.copy(basis).applyQuaternion(change);
+    const swing=frame&&ArmAnatomy.swingAxes(view,sample,frame);
+    if(swing){
+      const forward=(target,direction)=>{
+        target.fromArray(direction);
+        target.x*=s;
+        target.applyQuaternion(mesh.quaternion);
+      };
+      forward(elbow,swing.proximal);
+      forward(up,swing.upper);
+    }else{
+      // Only the bowling arm has a skeleton. The off hand is a guide.
+      const sway=T.MathUtils.clamp(t*8,-.63,1.01);
+      elbow.set(s*.51,.93,.38).normalize();
+      const turn=basis.angleTo(elbow);
+      if(turn>1.36){
+        change.setFromUnitVectors(basis,elbow);
+        change.slerp(identity,1-1.36/turn);
+        elbow.copy(basis).applyQuaternion(change);
+      }
+      up.set(-.06*s,1,.47+sway*.42).normalize();
     }
-    up.set(-.06*s,1,.47+sway*.42).normalize();
+    const load=swing?Math.tanh(sample.pull/150):0;
     rings.forEach(([d,rx,rz],k)=>{
       dir.copy(basis).lerp(elbow,T.MathUtils.smoothstep(d,0,.059))
-        .lerp(up,T.MathUtils.smoothstep(d,.201,.353)).normalize();
+        .lerp(up,T.MathUtils.smoothstep(d,.217,.313)).normalize();
       const segment=k?d-rings[k-1][0]:0;
       centre.addScaledVector(last,.5*segment).addScaledVector(dir,.5*segment);
       change.setFromUnitVectors(last,dir);a.applyQuaternion(change);
       b.crossVectors(dir,a);last.copy(dir);
+      const tight=T.MathUtils.smoothstep(d,.06,.18)*(1-T.MathUtils.smoothstep(d,.19,.255));
+      const twist=swing?(.5*Math.PI+swing.pronation)*s*T.MathUtils.smoothstep(d,.016,.258):0;
+      const sin=Math.sin(twist),cos=Math.cos(twist);
       for(let j=0;j<=samples;j++){
         const wave=1+.019*Math.sin(107*d+4*ca[j])+.009*Math.sin(245*d-5*sa[j]);
-        v.copy(centre).addScaledVector(a,rx*wave*ca[j]).addScaledVector(b,rz*wave*sa[j]);
+        const x=rx*wave*ca[j]*(1+.04*load*tight),z=rz*wave*sa[j];
+        v.copy(centre).addScaledVector(a,x*cos-z*sin).addScaledVector(b,z*cos+x*sin);
         verts.setXYZ(k*(samples+1)+j,v.x,v.y,v.z);
       }
     });
     verts.needsUpdate=true;geo.computeVertexNormals();
+    return frame;
   }
   return {mesh,tube,pose,visible};
 }

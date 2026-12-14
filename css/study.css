@@ -247,3 +247,109 @@ body.studying :is(#bench,#overlay,#look-controls,#close-menu,#desk-controls){dis
   padding:3px 6px;background:#0b151abf;border-radius:9px;
   width:min(344px,34%);backdrop-filter:blur(4px)
 }
+
+/* Desktop anatomy inspection. Keep both layers registered to the same
+   instant and keep indicators out of the middle of the grip. */
+#studio #study-layer {margin-right:auto;border-color:#92dec973;color:var(--pool)}
+#studio #study-outline {font-weight:500;min-width:71px}
+#studio #study-outline[aria-pressed="true"] {background:#173332;color:var(--pool);border-color:#92dec970}
+#study-joints {
+  position:absolute;right:3%;top:3px;border:1px solid #b6cfd327;
+  background:#0d1c25d9;border-radius:12px;padding:12px 14px;min-width:164px;
+  cursor:default;backdrop-filter:blur(9px)
+}
+#study-joints h3 {margin:0 0 4px;color:var(--pool);font-size:11px;letter-spacing:1.5px;text-transform:uppercase}
+#study-joints small {font-size:11px;display:block;color:#afc1c8;margin-top:7px}
+#studio #study-joints button {
+  display:flex;align-items:center;gap:12px;justify-content:space-between;
+  background:none;border:none;color:#d4dedd;padding:4px 0;width:100%;
+  min-height:30px;font-weight:400;font-size:13px;text-align:left
+}
+#studio #study-joints button[hidden] {display:none}
+#study-joints b {font-size:14px;font-weight:600}
+#studio #study-joints button:is(:hover,[aria-pressed="true"]) {color:var(--gold)}
+#study-pointer {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 1px 3px #171f24)}
+#study-key {
+  display:flex;flex-direction:column;gap:6px;margin-top:12px;
+  font-weight:500;color:#deebf0;font-size:12px;pointer-events:none;text-shadow:0 1px 5px #020908
+}
+#study-key span {white-space:nowrap}
+#study-key i {font-style:normal}
+#study-key span::before {content:"";display:inline-block;vertical-align:middle;margin-right:7px;width:11px;height:4px;background:#ecd7b9;border-radius:2px}
+#study-key span:nth-child(2)::before {background:#d97054}
+#study-key span:nth-child(3)::before {background:#a6c8d8}
+#study-key[data-layer="tendons"] span::before {background:#ffb745}
+#study-key[data-layer="tendons"] span:nth-child(2)::before {background:#54e1d1}
+#study-loader {position:absolute;bottom:16%;left:50%;transform:translateX(-50%);background:#0d1c25e8;padding:8px 16px;border-radius:8px}
+@media (max-width:1120px) {
+  #study-joints {min-width:133px;padding:9px 11px}
+  #study-joints small {display:none}
+  #study-view header {padding-inline:16px}
+  #studio #study-joints button {font-size:12px;min-height:26px}
+  #study-joints b {font-size:12px}
+}
+@media (max-width:1080px) {
+  #study-key i {display:none}
+  #study-legend {max-width:152px}
+}
+@media (max-width:875px),(max-height:530px) {
+  #studio #study-layer {margin-right:0}
+  #study-joints {right:16px}
+}
+@media (max-width:780px),(min-width:876px) and (max-width:1010px) {
+  #study-view header {gap:4px;padding-inline:9px}
+  #studio #study-layer {max-width:128px}
+  #studio #study-viewpoint {max-width:135px}
+  #studio #study-view header :is(select,button) {padding-inline:7px}
+}
+@media (max-width:690px) {
+  #studio #study-view header {padding-inline:9px;flex-wrap:wrap;justify-content:flex-start}
+  #studio #study-view header #study-adjust {margin-right:0}
+  #studio #study-view header #study-close {margin-left:auto}
+  #studio #study-view header #study-layer {width:112px}
+  #studio #study-view header #study-viewpoint {width:109px}
+  #studio #study-view header #study-outline {display:none}
+  #study-joints {background:none;border:none;backdrop-filter:none;min-width:0;right:12px;text-shadow:0 0 6px #000;padding:0}
+  #studio #study-joints button {text-shadow:0 0 7px #000;font-size:11px;gap:5px}
+  #study-joints h3 {font-size:9px;letter-spacing:.8px}
+  #study-key {margin-top:6px;font-size:11px;gap:3px}
+  #study-key i {display:none}
+}
+@media (max-width:520px) {
+  #studio #study-view header #study-close {font-size:0}
+  #studio #study-view header #study-close::after {content:"Back";font-size:12px}
+  #studio #study-view header #study-layer,#studio #study-view header #study-viewpoint {width:auto;flex:1;min-width:0;padding-inline:5px}
+  #studio #study-view header #study-viewpoint {max-width:118px}
+  #studio #study-view header #study-layer {max-width:103px}
+  #studio #study-zoom-out,#studio #study-zoom-in {display:none}
+  #study-joints b {font-size:11px}
+  #studio #study-joints button {min-height:25px}
+  #study-legend {max-width:46%}
+  #study-joints h3 {display:none}
+}
+@media (max-height:590px) {
+  #study-key {margin-top:5px;font-size:11px;gap:1px}
+  #study-key i {display:none}
+  #study-joints h3 {display:none}
+  #study-joints {top:0;padding-block:4px}
+  #studio #study-joints button {min-height:23px;padding:1px 0}
+}
+@media(max-width:355px) {
+  #studio #study-view header :is(select,button) {padding-inline:4px;font-size:11px}
+  #studio #study-view header #study-close {font-size:0}
+  #studio #study-view header {padding-inline:5px;gap:3px}
+}
+@media(max-height:365px) {
+  #study-key:not([data-layer="tendons"]) {display:none}
+  #study-legend h2 {font-size:17px}
+}
+@media(max-width:1040px) and (min-width:876px), (max-width:754px) {
+  #studio #study-loop {font-size:0}
+  #studio #study-loop::after {content:"Loop";font-size:12px}
+}
+@media (max-width:460px) {
+  #studio .study-metrics {gap:4px}
+  #studio .study-metrics div {min-width:45px;font-size:10px}
+  #studio .study-metrics div:nth-child(2) {display:none}
+  #studio #study-rate {max-width:71px}
+}

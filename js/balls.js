@@ -29,6 +29,7 @@
  *   Balls.DRILLING                   where the holes are, as angles (rad) at the ball's centre from the
  *       middle of the grip: { thumb (toward the wrist), fingers (toward the fingertips), between (each
  *       finger hole off the midline), thumbHole, fingerHole (the holes' own angular radii) }
+ *   Balls.fingerOffset(radius)        distance in metres from the bridge to either parallel shaft axis
  *   Balls.orientation(ball, ax, ay, az, from?) -> [qx,qy,qz,qw] placing ball.spinAxis along world
  *       (ax,ay,az): of all such orientations the one nearest `from` ([x,y,z,w]; default unturned), so a
  *       ball seen in a hand keeps its holes where they were as the physics takes it
@@ -107,9 +108,13 @@ const Balls = (function () {
     { id: -1, name: "1 oz negative" }, { id: 0, name: "None" }, { id: 1, name: "1 oz positive" }, { id: 3, name: "3 oz positive" },
   ].map(function (s) { s.blurb = "Static imbalance toward (positive) or away from the axis point. Legal up to 3 oz; real, but small."; return s; });
 
-  // A conventional grip: the span from thumb hole to finger holes is about 4 in of surface, the
-  // finger holes a quarter-inch bridge apart, the thumb hole an inch across and the others 7/8.
+  // The holes sit on the sphere. The two finger shafts run parallel
+  // from the last ring of the bevel, 1.4 mm below the mouth plane.
   const DRILLING = { thumb: 0.5, fingers: 0.68, between: 0.12, thumbHole: 0.118, fingerHole: 0.104 };
+  function fingerOffset(radius) {
+    const {fingers,between,fingerHole}=DRILLING,a=Math.hypot(fingers,between);
+    return (radius*Math.cos(fingerHole)-.0014)*between*Math.sin(a)/a;
+  }
   const GRIP_TO_AXIS = 1.17;      // rad: the axis point is about 5 in round the ball from the middle of the grip
 
   const DEFAULT = { weight: 15, cover: "hybrid", surface: "2000", core: "benchmark", layout: "bench", sideWeight: 0 };
@@ -210,7 +215,7 @@ const Balls = (function () {
 
   return {
     WEIGHTS: WEIGHTS, COVERS: COVERS, SURFACES: SURFACES, CORES: CORES, LAYOUTS: LAYOUTS, SIDE_WEIGHTS: SIDE_WEIGHTS,
-    rotate, multiply, gripFrame, DEFAULT: DEFAULT, DRILLING: DRILLING, build: build, orientation: orientation,
+    rotate, multiply, gripFrame, fingerOffset, DEFAULT: DEFAULT, DRILLING: DRILLING, build: build, orientation: orientation,
   };
 })();
 

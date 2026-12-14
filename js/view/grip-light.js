@@ -76,7 +76,7 @@ export function fabric(source,ball,leather){
       float lower=1.-smoothstep(-.91,.47,worldN.y);
       #if LEATHER
         outgoingLight*=vec3(.816,.741,.686);
-        outgoingLight+=vec3(.0036,.0024,.0011)+vec3(.008,.005,.0023)*lower+.012*rim;
+        outgoingLight+=vec3(.004,.004,.0048)+vec3(.010,.007,.004)*lower+.023*rim;
       #else
         outgoingLight*=vec3(.81,.74,.68);
         outgoingLight+=vec3(.0125,.0093,.0049)+.016*rim;

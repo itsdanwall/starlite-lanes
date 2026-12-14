@@ -306,7 +306,7 @@ function drawStats() {
   const tip = splitSettings && phase === "ready"
     ? "7-10 hook: release at 22½, cross 13. Clip the inside of the " + (hand === "left" ? "7." : "10.")
     : phase === "ready" && count > 0 && count < 10 ? Coach.spareTip(up, hand, settings.ball.cover) : null;
-  panels.stats.draw({ releaseMode:grip.mode, fitted:Number.isFinite(grip[hand]), bowler: SEATS[seat].name, color: SEATS[seat].color, hand: hand, ballName: ballSpec.name, standingBoard: Calls.ownBoard(standingBoard, hand),
+  panels.stats.draw({ retry:phase==="ready"&&hold.retry, releaseMode, fitted:Number.isFinite(grip[hand]), bowler: SEATS[seat].name, color: SEATS[seat].color, hand: hand, ballName: ballSpec.name, standingBoard: Calls.ownBoard(standingBoard, hand),
     lift:v.lift, reading: v.reading || null, prev: v.prev || null, path: v.path || null, prevPath: v.prevPath || null, lane: sim.lane,
     call: v.call || "", callColor: v.callColor, pocket: v.pocket !== false, leave: v.leave || "", coach: v.coach || null, tip: tip });
   showBowler();
@@ -359,17 +359,25 @@ const mounts={left:Release.mount(grip,"left"),right:Release.mount(grip,"right")}
 const modes = [
   {id:"trigger", name:"Index trigger", blurb:"Lift only your index finger by your ankle. Keep squeezing the handle comfortably."},
   {id:"swing", name:"Swing", blurb:"Keep the trigger down through a low forward swing. The ball rolls off automatically. Lift your finger after the roll."},
+  {id:"thumb", name:"Thumb lift", blurb:"Hold B (right) or Y (left) to pick up. Lift your thumb just before your ankle. Keep a secure grip and follow through. The fingers finish automatically."},
   {id:"roll", name:"Roll off", blurb:"Hold side grip plus B (right) or Y (left). Lift your thumb first, then ease off the side button. The gap changes spin. Keep hold of the handle."},
   {id:"classic", name:"Classic", blurb:"Either trigger or side grip holds the ball. Release both buttons to roll."},
   {id:"fingers", name:"No thumb", blurb:"Use the index trigger. The thumb starts outside the ball and only the fingers add lift. Keep holding the handle."}
 ];
+// A link can start a one-session trial. Fitting either wrist in that
+// session must still save the player's regular choice of release.
 if (!modes.some(m => m.id === grip.mode)) grip.mode = "trigger";
+const startOptions=new URLSearchParams(location.search||document.documentElement.dataset.preview);
+let releaseMode=startOptions.get("release")==="thumb"?"thumb":grip.mode;
+const vrLabel=()=>releaseMode==="thumb"?"Enter VR · Thumb lift":"Enter VR";
 function showGrip() {
-  byId("release-mode").value = grip.mode;
-  byId("release-tip").textContent = modes.find(m => m.id === grip.mode).blurb;
+  byId("release-mode").value = releaseMode;
+  byId("release-tip").textContent = modes.find(m => m.id === releaseMode).blurb;
 }
 function setMode(mode) {
-  grip.mode = mode;
+  hold.retry=null;
+  grip.mode = releaseMode = mode;
+  if(!enterButton.disabled)enterButton.textContent=vrLabel();
   showGrip();
   showSaveStatus(gripSave.write(grip));
   drawStats();
@@ -462,7 +470,8 @@ byId("venue").onchange = e => {
   if ((phase !== "ready" || match.games.some(g => g.rolls.length)) && !confirm("Change centers? Resume from the last saved delivery.")) {
     e.target.value = venues.indexOf(venue); return;
   }
-  location.search = "?center=" + e.target.value;
+  const trial=releaseMode==="thumb"&&startOptions.get("release")==="thumb";
+  location.search = "?center=" + e.target.value + (trial?"&release=thumb":"");
 };
 
 // League conditions are temporary. Preserve the free-play bag and multiplayer setup.
@@ -545,7 +554,7 @@ function newGame() {
   practiceFrom = session.length; drillBall = 0; seatView = []; shownSeat = 0;
   rackBefore = settings.mode === "spares" ? Coach.drill(settings.drill, 0) : new Array(10).fill(true);
   sim.rack(settings.mode === "spares" ? rackBefore : undefined);
-  phase = "ready"; machine = null; banner = ""; holder = null;
+  phase = "ready"; machine = null; banner = ""; holder = null; hold.retry=null;
   hold.pending = null;                       // a ball on its way out of the hand belongs to the old game
   alley.setSweep(0, 0);
   alley.showTrace(null);
@@ -659,9 +668,10 @@ function pages() {
         { button: "Watch 7-10", click: watchSplit }] },
     { title: "Help",
       rows: [
-        {label:"Release", value:grip.mode, options:modes, pick:setMode},
-        {text:modes.find(m => m.id === grip.mode).blurb + "\n" +
-          (grip.mode === "roll" ? "1   Wear the strap. A light tick marks thumb lift. Opening both at once cancels.\n" :
+        {label:"Release", value:releaseMode, options:modes, pick:setMode},
+        {text:modes.find(m => m.id === releaseMode).blurb + "\n" +
+          (releaseMode === "thumb" ? "1   Wear the strap. Keep the handle secure. No trigger or squeeze timing needed.\n" :
+          releaseMode === "roll" ? "1   Wear the strap. A light tick marks thumb lift. Opening both at once cancels.\n" :
           "1   Wear the strap. Hold the handle securely. Take the ball with the index trigger.\n") +
           "2   Relax your arm by your thigh. Hold still and tap B or Y on the free hand. Feel the pulse. The gold rod should run across the lane.\n" +
           "3   Swing toward an arrow. Turn slightly from your straight grip for hook. For two hands, hold the other trigger against the ball.\n" +
@@ -756,11 +766,12 @@ function readHands(frame, t) {
     h.gamepad = gp;
     h.trigger = gp.buttons[0] ? gp.buttons[0].value : 0;
     h.squeeze = gp.buttons[1] ? gp.buttons[1].value : 0;
-    h.hold = grip.mode === "roll" ? h.squeeze : grip.mode === "classic" ? Math.max(h.trigger, h.squeeze) : h.trigger;
     h.stickX = gp.axes.length > 3 ? gp.axes[2] : 0; h.stickY = gp.axes.length > 3 ? gp.axes[3] : 0;
     h.stickClick = !!(gp.buttons[3] && gp.buttons[3].pressed);
     h.menuButton = !!(gp.buttons[4] && gp.buttons[4].pressed);
     h.oilButton = !!(gp.buttons[5] && gp.buttons[5].pressed);
+    h.hold = releaseMode === "thumb" ? Number(h.oilButton) : releaseMode === "roll" ? h.squeeze :
+      releaseMode === "classic" ? Math.max(h.trigger, h.squeeze) : h.trigger;
     const pose = frame.getPose(source.gripSpace, ref);
     if (!pose) continue;
     const p = pose.transform.position, o = pose.transform.orientation;
@@ -905,12 +916,23 @@ function fitWrist(t) {
   drawStats();
 }
 
+function retryGrip(message) {
+  holder=null; hold.pending=null;
+  hold.retry=message;
+  drawStats();
+}
+
 function updateHold(t) {
+  const thumbOnly=releaseMode==="thumb";
+  const visible=renderer.xr.getSession()?.visibilityState==="visible";
   if (!holder) {
     for (const side of ["right", "left"]) {
       const h = hands[side];
-      const take = grip.mode === "roll" ? h.oilButton && !h.wasChord && !h.motion.emulated : !h.wasHold;
+      const take = thumbOnly ? !h.wasOil && visible && !h.motion.emulated :
+        releaseMode === "roll" ? h.oilButton && !h.wasChord && !h.motion.emulated : !h.wasHold;
       if (h.tracked && h.hold > TAKE && take) {
+        if(hold.retry){hold.retry=null;drawStats();}
+        hold.finish=null;
         hold.stage = "thumb"; hold.thumbAt = null; hold.opening={angle:0,pose:0};
         holder = side; lastSupport = -10; hold.pending = null; hold.since = t;
         Release.reset(tracker);
@@ -930,11 +952,26 @@ function updateHold(t) {
     if (other.tracked && (other.trigger > 0.5 || other.squeeze > 0.5) &&
         Math.hypot(other.pos[0] - tmp[0], other.pos[1] - tmp[1], other.pos[2] - tmp[2]) < 0.27) lastSupport = t;
   } else if (t - h.seen > LOST) { holder = null; return; }
-  const rollingOff = grip.mode === "roll";
+  const rollingOff = releaseMode === "roll";
+  if(thumbOnly && (hold.finish || !h.oilButton)){
+    if(!visible||!h.tracked||h.motion.emulated||h.oilButton)
+      return retryGrip(h.oilButton?"Keep your thumb up through the roll.":"Tracking lost. Try a shorter swing.");
+    if(!hold.finish && (!h.wasOil||t-hold.since<.2))
+      return retryGrip("Hold B or Y into the forward swing.");
+    const first=!hold.finish;
+    hold.finish=Release.thumbLift(tracker,t,hold.finish,ballSpec.radius);
+    if(!hold.finish)return retryGrip("Lift your thumb as you swing forward.");
+    if(first){
+      hold.thumbAt=hold.finish.start;
+      hold.stage="fingers";
+      buzz(h,.32,14);
+    }
+  }
   if (rollingOff && !hold.pending) {
     const stage = Release.rollOff(hold.stage, h.oilButton, h.squeeze,
-      h.tracked && !h.motion.emulated && renderer.xr.getSession()?.visibilityState === "visible");
-    if (stage === "cancel") { holder = null; return; }
+      h.tracked && !h.motion.emulated && visible);
+    if (stage === "cancel") return retryGrip(!h.tracked||h.motion.emulated||!visible
+      ? "Tracking lost. Try a shorter swing." : "Lift B or Y before easing the side grip.");
     if (stage === "fingers" && hold.stage === "thumb") {
       hold.thumbAt = Release.crossing(h.lastControlAt, t, 1, 0);
       buzz(h, 0.32, 17);
@@ -943,12 +980,13 @@ function updateHold(t) {
     hold.stage = stage;
   }
   if (h.tracked && !hold.pending) {
-    const automatic=grip.mode==="swing";
+    const automatic=releaseMode==="swing";
     const approachLow=automatic && h.swing[2]<-1.45 && t-hold.since>.2 ?
       Math.min(1,Math.max(0,1-h.swing[1]/(h.swing[2]*.45))) : 0;
-    const noThumb=grip.mode==="fingers" || !rollingOff&&t-lastSupport<.25;
+    const noThumb=releaseMode==="fingers" || !rollingOff&&!thumbOnly&&t-lastSupport<.25;
     // Squeeze easing alone cannot unseat the thumb in the staged mode.
-    hold.opening=rollingOff && hold.stage==="thumb" && !noThumb
+    hold.opening=hold.finish ? FingerLift.thumbOpening(hold.finish,t) :
+      (rollingOff||thumbOnly) && hold.stage==="thumb" && !noThumb
       ? {angle:0,pose:0}
       : FingerLift.opening(h.speed,automatic?1:h.hold,
         hold.thumbAt==null?null:t-hold.thumbAt,approachLow,noThumb);
@@ -960,16 +998,20 @@ function updateHold(t) {
   }
   // The weight of the ball pulling through the swing: pulses ~10 a second, stronger the faster
   // the swing and the heavier the ball; nothing while the hand is still.
-  if ((!rollingOff || hold.stage === "thumb") && h.tracked && t >= hold.buzzAt && h.speed > 1) {
+  if ((!(rollingOff||thumbOnly) || hold.stage === "thumb") && h.tracked && t >= hold.buzzAt && h.speed > 1) {
     buzz(h, 0.05 + 0.35 * Math.min(1, h.speed / 8) * ballSpec.mass / 7.26, 90);
     hold.buzzAt = t + 0.1;
   }
 
   if (!hold.pending) {
-    if (rollingOff) {
+    if(thumbOnly){
+      if(!hold.finish||t<hold.finish.end)return;
+      if(!Release.ready(tracker,t,hold.finish.end))
+        return retryGrip("Tracking lost. Try a shorter swing.");
+    } else if (rollingOff) {
       if (hold.stage !== "launch") return;
       if (!Release.ready(tracker, t)) { holder = null; return; }
-    } else if (grip.mode === "swing") {
+    } else if (releaseMode === "swing") {
       if (h.hold < Release.LET_GO) { holder = null; return; }
       if (!h.tracked || t - hold.since < 0.2 || !Release.ready(tracker, t) ||
           !Release.swingBottom(tracker)) return;
@@ -977,7 +1019,7 @@ function updateHold(t) {
       if (h.pos[1] > vec.y - 0.35) return;
     } else if (h.hold >= Release.LET_GO) return;
     camera.getWorldPosition(vec);
-    const opened = grip.mode === "swing" || !h.hasVelocity ? t :
+    const opened = thumbOnly ? hold.finish.end : releaseMode === "swing" || !h.hasVelocity ? t :
       Release.crossing(h.lastControlAt, t, h.lastControl, h.hold);
     const thumbLead = rollingOff && hold.thumbAt != null ? Math.max(0,opened-hold.thumbAt) : null;
     hold.pending = { t:opened, thumbLead, twoHanded: t - lastSupport < 0.25, foul: settings.fouls && vec.z < -0.45,
@@ -993,9 +1035,13 @@ function updateHold(t) {
   const r = Release.compute(tracker, {
     hand:released, opened:pending.t, twoHanded:pending.twoHanded, thumbLead:pending.thumbLead,
     mass:ballSpec.mass, radius:ballSpec.radius, ball:ballSpec, inHand:inHand[released].toArray(),
-    angle:hold.opening.angle,noThumb:grip.mode==="fingers"||pending.twoHanded&&grip.mode!=="roll"
+    autoLead:hold.finish?.duration,angle:hold.opening.angle,
+    noThumb:releaseMode==="fingers"||pending.twoHanded&&!rollingOff&&!thumbOnly
   });
-  if (Math.hypot(r.vx, r.vz) < 1.2 || r.vz > 0 || pending.t - hold.since < 0.2) return;
+  if (Math.hypot(r.vx, r.vz) < 1.2 || r.vz > 0 || pending.t - hold.since < 0.2) {
+    if(thumbOnly)retryGrip("Keep swinging toward the pins as you lift.");
+    return;
+  }
   // The rig moved toward the line between the interpolated release and
   // this sample. Include its velocity only during the free part of the step.
   const freeTime = Math.max(0,t-r.sampledAt);
@@ -1026,7 +1072,7 @@ function feelPins() {
 function throwBall(r, foul) {
   cancelQueuedShot();
   // Whatever brought the ball here (a hand, the bench, the console), it is no longer in a hand.
-  holder = null; hold.pending = null;
+  holder = null; hold.pending = null; hold.retry=null;
   facePins();
   shotFoul = foul;
   stopReplay(); clip.reset(); alley.rememberBall(true);
@@ -1207,7 +1253,7 @@ function poseBall() {
     const guide=hands[holder==="right"?"left":"right"];
     if(guide.tracked && (guide.trigger>.5||guide.squeeze>.5))guide.glove.support(tmp);
     // The axis the ball would roll about if let go now, as the release will read the hand.
-    axisRod.visible = h.speed<.4 && grip.mode!=="roll";
+    axisRod.visible = h.speed<.4 && releaseMode!=="roll";
     axisRod.position.set(tmp[0], tmp[1], tmp[2]);
     Release.spinAxis(h.quat, holder, tmp);
     axisRod.quaternion.setFromUnitVectors(ROD_AXIS, vec.set(tmp[0], tmp[1], tmp[2]));
@@ -1280,7 +1326,7 @@ function frame(timeMs, xrFrame) {
     const h = hands[side];
     if (h.tracked && h.menuButton && !h.wasMenu) toggleMenu();
     if (h.tracked && h.oilButton && !h.wasOil && replay.active) replay.switchView();
-    else if (grip.mode === "roll" && (!holder || side === holder)) continue;
+    else if ((releaseMode === "roll"||releaseMode==="thumb") && (!holder || side === holder)) continue;
     else if (h.tracked && h.oilButton && !h.wasOil && holder) fitWrist(t);
     else if (h.tracked && h.oilButton && !h.wasOil) { settings.showOil = !settings.showOil; refreshOil(); save(); }
   }
@@ -1603,7 +1649,7 @@ function startTiming(session) {
 function resetEnterButton() {
   enterButton.disabled = false;
   enterButton.classList.remove("pending");
-  enterButton.textContent = "Enter VR";
+  enterButton.textContent = vrLabel();
 }
 
 async function enterVR() {
@@ -1662,7 +1708,7 @@ async function enterVR() {
 if (navigator.xr && navigator.xr.isSessionSupported) {
   navigator.xr.isSessionSupported("immersive-vr").then(function (ok) {
     enterButton.disabled = !ok;
-    enterButton.textContent = ok ? "Enter VR" : "No VR headset found";
+    enterButton.textContent = ok ? vrLabel() : "No VR headset found";
     if (!ok) vrNote.textContent = "Open the game in Quest Browser for VR. Use the throwing controls below on this device.";
   }).catch(function () { enterButton.textContent = "VR unavailable"; });
 } else {
@@ -1701,7 +1747,6 @@ alley.setSweep(0, 0);
 resize();
 renderer.setAnimationLoop(frame);
 document.body.classList.remove("loading");
-const startOptions=new URLSearchParams(location.search);
 if(startOptions.get("view")==="release")study.open(startOptions);
 if (document.querySelector('meta[name="standalone"]')) {
   byId("offline").textContent = "Standalone · works offline";

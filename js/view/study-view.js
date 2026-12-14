@@ -1,6 +1,7 @@
+import { jointInspector } from "./joint-inspector.js";
 import { followShot } from "./follow.js";
 import { studyArm } from "./sleeve.js";
-import { thumbLens } from "./thumb.js";
+import { thumbLens,padLens } from "./thumb.js";
 import { closeLens } from "./lens.js";
 import { gloveReflection } from "./glove-reflection.js";
 // A desktop inspection of one delivery, independent of scoring and saves.
@@ -28,7 +29,7 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
   const q=new T.Quaternion();
   let lens;
   const cover={value:new T.Vector4()};
-  let arms,glove,detail;
+  let arms,glove,detail,pads;
   const params=[
     ["lead","Thumb lead",10,50,1," ms"],
     ["speed","Ball speed",12,21,.5," mph"],
@@ -48,6 +49,7 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
   const balanced={gap:0,share:50,drag:35,peak:-25};
   let source,view,config,lastStyle="smooth",active=false,playing=false,now=0,loop=0;
   let fill=1,zoom=1,yaw=1.75,pitch=.03,drag,dirty=true,focus;
+  const inspector=jointInspector(T,renderer,ui,()=>{dirty=true;});
   const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
   const signed=t=>(t>0?"+":t<0?"−":"")+Math.abs(t);
   const ms=t=>Math.round(t*1000);
@@ -200,7 +202,7 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
   function rebuild(){
     const tracked=ui("style").value==="tracked";
     view=ReleaseStudy.create(config,tracked?source.tracked:null);
-    detail=thumbLens(view);
+    detail=thumbLens(view);pads=padLens(view);
     for(const id of ["side","sliders","pads","pad-buttons","line"])ui(id).hidden=tracked;
     paintCover(view.ball);
     const side=view.hand==="left"?"left":"right";
@@ -378,7 +380,7 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
   }
   function aim(){
     root.classList.toggle("wide",ui("viewpoint").value==="wide");
-    [yaw,pitch,zoom]=({side:[1.74,.16,.96],wide:[Math.PI*.5,.12,1],lip:[0,0,1],thumb:[1.93,.29,1.17],
+    [yaw,pitch,zoom]=({side:[1.74,.16,.96],arm:[1.97,.09,1.04],wide:[Math.PI*.5,.12,1],lip:[0,0,1],bore:[0,0,1],bridge:[0,0,1],pads:[0,0,1],thumb:[1.93,.29,1.17],
       under:[.73,-.48,1.05],back:[.08,.27,.99],top:[Math.PI,1.22,.96]})[ui("viewpoint").value];
     dirty=true;
   }
@@ -386,8 +388,8 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
     if(!film.active)describe(s);
     hands.left.mesh.visible=hands.right.mesh.visible=false;
     arms.left.visible(false);arms.right.visible(false);
-    arms[view.hand].pose(s.handP,s.handQ,s.pose,t,false,s.pads);
-    if(s.guide)arms[s.guide.hand].pose(s.guide.p,s.guide.q,s.guide.pose,t,true,null,s.guide.cup);
+    const handFrame=arms[view.hand].pose(view,s);
+    if(s.guide)arms[s.guide.hand].pose(view,s,true);
     alley.setBall(s.p,q.fromArray(s.q));alley.poseDeck();
     const x=s.p[0],y=s.p[1],z=s.p[2],side=view.hand==="left"?-1:1;
     cover.value.set(x,y,z,view.ball.radius);
@@ -397,7 +399,10 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
     const follow=clamp(t/.11,0,1);
     const wide=!film.active&&root.classList.contains("wide");
     const width=Math.max(1.34,.148*view.speed+.43);
-    const distance=wide?width*1.02/zoom:(.57+.15*follow)/(film.active?.89:zoom);
+    // Leave room above the ball for the last bend of the fingers.
+    const peel=T.MathUtils.smoothstep(t,-.044,.033)*(1-T.MathUtils.smoothstep(t,.043,.149));
+    const armView=!film.active&&ui("viewpoint").value==="arm";
+    const distance=armView?1.19/zoom:wide?width*1.02/zoom:(.57+.15*follow+.074*peel)/(film.active?.89:zoom);
     if(film.active){
       camera.clearViewOffset();
       camera.aspect=innerWidth/innerHeight;
@@ -408,7 +413,7 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
     const r=view.release,slide=clamp((t-.020)/.040,0,1);
     const pan=-.030+.020*slide*slide+Math.max(0,t-.060);
     const targetX=wide?r.x+r.vx*pan:x;
-    const targetY=wide?r.y+.055:y+.012-.006*follow;
+    const targetY=armView?y+.177:wide?r.y+.055:y+.012-.006*follow+.062*peel;
     const targetZ=wide?r.z+r.vz*pan:z+.032+.029*follow;
     const viewYaw=film.active?1.81:yaw;
     const el=Math.max(film.active?.19:pitch,Math.asin(clamp((.026-targetY)/distance,-.95,.95)));
@@ -417,8 +422,13 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
     camera.fov=2*Math.atan(wide?.5/(1.02*frameWidth):.315/fill)*180/Math.PI;
     camera.updateProjectionMatrix();
     let focusAt=distance-.048;
-    if(!film.active&&ui("viewpoint").value==="lip"){
-      const shot=detail(s.p,t,yaw,pitch,zoom);
+    const angle=ui("viewpoint").value;
+    if(!film.active&&inspector.draw(view,s,camera,{angle,yaw,pitch,zoom,fill,handFrame,
+      geometry:arms[view.hand].mesh.geometry,guide:s.guide?arms[s.guide.hand]:null})){
+      dirty=false;return;
+    }
+    if(!film.active&&(angle==="lip"||angle==="pads")){
+      const shot=(angle==="pads"?pads:detail)(s.p,t,yaw,pitch,zoom);
       camera.position.fromArray(shot.position);
       camera.lookAt(...shot.target);
       focusAt=shot.focus;
@@ -433,9 +443,19 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
     }finally{renderer.shadowMap.enabled=shadows;}
     dirty=false;
   }
+  function playbackWindow(){
+    return ui("loop").getAttribute("aria-pressed")==="true"?
+      [Math.max(start,(view.thumb??-.024)-.046),.074]:[start,end];
+  }
+  ui("loop").onclick=()=>{
+    const on=ui("loop").getAttribute("aria-pressed")!=="true";
+    ui("loop").setAttribute("aria-pressed",String(on));
+    if(playing)play(true);
+  };
   function play(go){
     playing=go;
-    if(go&&now>=end)now=start;
+    const [first,last]=playbackWindow();
+    if(go&&(now>=last||now<first))now=first;
     ui("play").textContent=go?"Pause":"Play";
     ui("play").setAttribute("aria-pressed",String(go));
     loop=0;
@@ -470,9 +490,10 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
   function draw(dt){
     if(film.active){film.draw(dt);return;}
     if(playing){
-      if(now>=end){
-        if((loop+=dt)>.7){now=start;loop=0;}
-      }else now=Math.min(end,now+dt*Number(ui("rate").value));
+      const [first,last]=playbackWindow();
+      if(now>=last){
+        if((loop+=dt)>.7){now=first;loop=0;}
+      }else now=Math.min(last,now+dt*Number(ui("rate").value));
       dirty=true;
     }
     if(dirty)render();
@@ -513,6 +534,11 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
       ui("viewpoint").value=sameSwing?"wide":"under";
       rebuild();seek(view.thumb*.59);
     }else choose(source.tracked?"tracked":lastStyle);
+    if(example instanceof URLSearchParams&&Array.from(ui("viewpoint").options,o=>o.value).includes(example.get("camera")))
+      ui("viewpoint").value=example.get("camera");
+    if(example instanceof URLSearchParams&&example.has("loop"))
+      ui("loop").setAttribute("aria-pressed",String(example.get("loop")==="release"));
+    inspector.open(example);
     resize();aim();ui("close").focus({preventScroll:true});
     if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
       now=-.065;play(true);
@@ -521,7 +547,7 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
   function close(){
     if(!active)return;
     film.close();play(false);active=false;drag=null;adjust(false);
-    lens.release();glove.release();
+    lens.release();glove.release();inspector.close();
     arms.left.visible(false);arms.right.visible(false);
     hands.left.mesh.visible=hands.right.mesh.visible=false;
     root.hidden=true;document.body.classList.remove("studying");
@@ -530,7 +556,7 @@ export function createStudy(T,{scene,renderer,alley,hands,audio,paintCover,resto
   function magnify(by){zoom=clamp(zoom*by,.55,1.75);dirty=true;}
   ui("zoom-in").onclick=()=>magnify(1.16);
   ui("zoom-out").onclick=()=>magnify(1/1.16);
-  ui("viewpoint").onchange=aim;
+  ui("viewpoint").onchange=()=>{aim();inspector.show();};
   ui("play").onclick=()=>play(!playing);
   ui("scrub").oninput=e=>seek(Number(e.target.value)/1000);
   ui("close").onclick=close;

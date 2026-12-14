@@ -1,11 +1,10 @@
 // One welded, articulated glove. All poses have the same topology. The wrist
 // and grip use WebXR metres, +X out of a right hand, -Y towards the fingers.
-// Source, compression and pose generation are in tools/rolling-models.py.
+// Source and binding are in tools/rolling-models.py and tools/hand-rig.py.
 import { cloth,cuffEnd,rest,steps,movingTail,trackedArm } from "./arm.js";
 import { binary } from "./assets.js";
-const [skin,padBuffer]=await Promise.all([binary("glove.bin"),binary("pads.bin")]);
-const weights=new Uint8Array(padBuffer);
-let leather, short,nearby;
+const [skin,map]=await Promise.all([binary("glove.bin"),binary("hand-rig.bin")]);
+let joints,leather,nearby;
 
 // Approximate the light lost to the ball at the vertices, shared by
 // both head-mounted views. No depth capture or shadow texture needed.
@@ -102,20 +101,39 @@ function panels(T){
 function fitGlove(T,attached=false) {
   const [n,m]=new Uint16Array(skin,0,2);
   const index=Array.from(new Uint16Array(skin,4,m*3));
-  const poses=Array.from({length:6},(_,i)=>Array.from(new Int16Array(skin,4+6*m+6*n*i,n*3),x=>x*.00001));
-  const open=poses[4],uv=[],colors=[];
+  const read=i=>Array.from(new Int16Array(skin,4+6*m+6*n*i,n*3),x=>x*.00001);
+  const open=read(4),uv=[],colors=[];
   for(let i=0;i<n;i++){
     const [x,y,z]=open.slice(i*3,i*3+3);
     uv.push(Math.max(.004,Math.min(.49,.25-z*3.96)),1-(.075-y)*4.5);
     const pad=.45+.55*Math.min(1,Math.max(0,.5+(x-Math.min(0,y+.06)*.25)*66));
     colors.push(pad,pad,pad);
   }
+  function finish(g){
+    g.setAttribute("uv",new T.Float32BufferAttribute(uv,2));
+    g.setAttribute("color",new T.Float32BufferAttribute(colors,3));
+    return g;
+  }
+  if(attached){
+    // The lab can show two hands. Each needs its own mutable skin.
+    joints??=HandMotion.bind(map);
+    if(n!==joints.n)throw Error("Hand topology differs from the release rig");
+    const g=new T.BufferGeometry();
+    g.setIndex(index);
+    g.setAttribute("position",new T.Float32BufferAttribute(open,3).setUsage(T.DynamicDrawUsage));
+    g.computeVertexNormals();
+    g.attributes.normal.setUsage(T.DynamicDrawUsage);
+    g.userData.glove=true;
+    g.userData.relaxed=new Float32Array(open);
+    g.userData.cupped=new Float32Array(read(5));
+    return finish(g);
+  }
+  // Live VR keeps its baked grip poses and tracked sleeve.
+  const poses=Array.from({length:6},(_,i)=>i===4?open:read(i));
   const rings=[[.039,.018,.030],[.043,.027,.037],[.046,.029,.038],
     [.048,.030,.039],[.05,.03,.039],[.051,.029,.038],
     [.083,.029,.037],[.084,.03,.038],[.087,.03,.038],
     [cuffEnd,.028,.035],...rest];
-  // The full inspection arm has a flexible cuff of its own.
-  if(attached)rings.length=0;
   const wrists=poses.map((p,i)=>FingerLift.wristFrame(i===5?0:i));
   rings.forEach(([y,rx,rz],j)=>{
     for(let i=0;i<=steps;i++){
@@ -141,30 +159,14 @@ function fitGlove(T,attached=false) {
   });
   const g=shapes[0];
   for(const attr of ["position","normal"])g.morphAttributes[attr]=shapes.slice(1).map(s=>s.attributes[attr]);
-  if(attached){
-    if(weights.length!==2*n)throw Error("Grip weights and hand topology disagree");
-    // Absolute morphs in Three subtract the base automatically. Store
-    // each pad's difference from the loaded pose to the lip. Both masks
-    // use the original skinning weights after subdivision.
-    for(const attr of ["position","normal"]){
-      const start=shapes[2].getAttribute(attr).array,end=shapes[3].getAttribute(attr).array;
-      const base=g.getAttribute(attr).array;
-      for(const pad of [0,1]){
-        const data=base.map((x,k)=>x+weights[2*Math.floor(k/3)+pad]/255*(end[k]-start[k]));
-        g.morphAttributes[attr].push(new T.BufferAttribute(data,3));
-      }
-    }
-  }
-  g.setAttribute("uv",new T.Float32BufferAttribute(uv,2));
-  g.setAttribute("color",new T.Float32BufferAttribute(colors,3));
-  if(!attached)g.userData.arm={first:movingTail(T,g),wrists};
-  return g;
+  g.userData.arm={first:movingTail(T,g),wrists};
+  return finish(g);
 }
 
 export function buildHand(T,side,attached=false) {
   if(!leather){leather=panels(T);gloveLight(T,leather);}
-  if(attached)short ||= fitGlove(T,true);
-  const mesh=new T.Mesh(attached?short:fitGlove(T),leather);
+  const mesh=new T.Mesh(fitGlove(T,attached),leather);
+  if(attached)mesh.frustumCulled=false;
   const rig=mesh.geometry.userData.arm;
   const sleeve=rig&&trackedArm(T,mesh,side,rig.first,rig.wrists);
   function dress(eye,look,cover,headRight){
@@ -174,10 +176,19 @@ export function buildHand(T,side,attached=false) {
     sleeve(eye,look,cover,headRight);
   }
   if(side==="left")mesh.scale.x=-1;
-  function pose(value,pads,cup=0) {
+  function pose(value,cup=0) {
     for(let i=0;i<4;i++)mesh.morphTargetInfluences[i]=(1-cup)*Math.max(0,1-Math.abs(value-i-1));
     mesh.morphTargetInfluences[4]=cup;
-    if(attached)for(let i=0;i<2;i++)mesh.morphTargetInfluences[5+i]=pads?.[i]||0;
+  }
+  function inspect(view,s,guide){
+    const g=mesh.geometry,pos=g.attributes.position,out=pos.array;
+    let frame=null;
+    if(guide){
+      const {relaxed,cupped}=g.userData,k=s.guide.cup;
+      for(let i=0;i<out.length;i++)out[i]=relaxed[i]+k*(cupped[i]-relaxed[i]);
+    }else frame=joints.pose(view,s,out);
+    pos.needsUpdate=true;g.computeVertexNormals();
+    return frame;
   }
   const outward=new T.Vector3(),normal=new T.Vector3(),align=new T.Quaternion();
   // Project a nearby support grip onto the solid cover. Only the displayed
@@ -194,8 +205,8 @@ export function buildHand(T,side,attached=false) {
     mesh.quaternion.slerp(align,fit);
     const contact=Math.max(d,FingerLift.guideDistance(cup));
     mesh.position.addScaledVector(normal,contact-d);
-    pose(4,null,cup);
+    pose(4,cup);
   }
-  pose(4);
-  return { mesh,pose,support,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
+  if(!attached)pose(4);
+  return { mesh,pose,inspect,support,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
 }

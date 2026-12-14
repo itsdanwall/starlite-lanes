@@ -101,6 +101,15 @@ const FingerLift = (function () {
     return {pose, angle: .26*clamp(speed/6,0,1)*roll*roll};
   }
 
+  // Continue through the fingers with a secure controller grip. This
+  // fraction comes from the swing and never uses the squeeze as a cue.
+  function thumbOpening(finish,t){
+    const phase=clamp((t-finish.start)/finish.duration,0,1);
+    const thumb=clamp((t-finish.start)/.013,0,1);
+    const fingers=clamp((phase-.33)/.67,0,1);
+    return {pose:2*thumb+fingers,angle:.26*clamp(finish.speed/6,0,1)*phase*phase};
+  }
+
   // The centre moves on an arc around the chord through both finger holes.
   // Transform in grip space, before the hand's orientation is applied.
   function pivot(hand, angle) {
@@ -126,7 +135,7 @@ const FingerLift = (function () {
 
   function gapLimit(interval){return Math.min(10,Math.floor(490*interval));}
 
-  function estimate({speed, snap, turn, radius, ball, mass, localAxis, twoHanded, noThumb, lead, contact}) {
+  function estimate({speed, snap, turn, radius, ball, mass, localAxis, twoHanded, noThumb, lead, autoLead, contact}) {
     const I = ball ? (localAxis ? inertia(ball,localAxis) : gripInertia(ball))
       : referenceI * (mass || reference.mass)/reference.mass;
     const scale = effortScale(I);
@@ -134,7 +143,9 @@ const FingerLift = (function () {
     const observed = Number.isFinite(lead);
     // The two buttons sample different digits at only 72–120 Hz. Let the
     // observed order matter without a one-frame jump in release strength.
-    const clear = observed ? .3*typical + .7*clamp(lead,0,DURATION) : typical;
+    const automatic = Number.isFinite(autoLead) && !observed;
+    const clear = observed ? .3*typical + .7*clamp(lead,0,DURATION) :
+      automatic ? clamp(autoLead,0,DURATION) : typical;
     // The usual two-handed approach uses no thumb. A bowler who
     // intentionally uses the staged button can keep the thumb in.
     noThumb = noThumb ?? !!twoHanded;
@@ -148,6 +159,7 @@ const FingerLift = (function () {
       carried:speed/.86/scale, pull:drive*scale, drag:.35*drive*scale,
       thumbLead:observed && !noThumb ? lead : null, twoHanded:!!twoHanded, noThumb:!!noThumb
     };
+    if(automatic&&!noThumb)lift.autoLead=clear;
     if(contact){
       const duration=lift.noThumb?typical:clear;
       // The thumb always clears first in this family of releases. Restrict
@@ -178,6 +190,6 @@ const FingerLift = (function () {
     return holdDistance+.019*(1-cup);
   }
 
-  return { holdDistance, guideDistance, pads, pulseBias, gapLimit, wristFrame, gripInertia, inertia, effortScale, load, impulse, rateAt, angleAt, estimate, finish, opening, pivot };
+  return { holdDistance, guideDistance, pads, pulseBias, gapLimit, wristFrame, gripInertia, inertia, effortScale, load, impulse, rateAt, angleAt, estimate, finish, opening, thumbOpening, pivot };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = FingerLift;

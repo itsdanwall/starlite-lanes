@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta name="build" content="f5eec1b0406c3d7b">
+<head><meta name="build" content="a5f5daa9c7b0d7a6">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Starlite Lanes — VR Bowling</title>
@@ -60,6 +60,7 @@
         <select id="release-mode">
           <option value="trigger">Index trigger</option>
           <option value="swing">Swing · automatic</option>
+          <option value="thumb">Thumb lift · automatic finish</option>
           <option value="roll">Roll off · thumb first</option>
           <option value="classic">Classic · either button</option>
           <option value="fingers">No thumb · one hand</option>
@@ -246,11 +247,22 @@
     <main id="study-view">
       <header>
         <button type="button" id="study-adjust" aria-controls="study-controls">Adjust</button>
+        <select id="study-layer" aria-label="Arm layers">
+          <option value="anatomy">Anatomy</option>
+          <option value="tendons">Thumb tendons</option>
+          <option value="bones">Bones only</option>
+          <option value="glove">Glove on lane</option>
+        </select>
+        <button type="button" id="study-outline" aria-pressed="true" title="Show the soft outline of the bowling hand">Outline</button>
         <select id="study-viewpoint" aria-label="Camera">
           <option value="side">Side view</option>
+          <option value="arm">Arm &amp; elbow</option>
           <option value="wide">Wide side</option>
-          <option value="thumb">Thumb side</option>
+          <option value="thumb" selected>Thumb side</option>
           <option value="lip">Thumb close-up</option>
+          <option value="bore">Thumb cutaway</option>
+          <option value="pads">Fingertip close-up</option>
+          <option value="bridge">Finger cutaway</option>
           <option value="under">Finger view</option>
           <option value="back">From behind</option>
           <option value="top">Overhead</option>
@@ -260,10 +272,25 @@
         <button type="button" id="study-close">Back to lane</button>
       </header>
       <div id="study-orbit" aria-label="Release model. Drag to orbit and scroll to zoom.">
+        <svg id="study-pointer" aria-hidden="true" hidden>
+          <path fill="none" stroke="#f9e5b1" stroke-width="1.15" opacity=".8"/>
+          <circle r="6.6" fill="#0c1b22a1" stroke="#ffe3ab"/>
+          <circle r="2.4" fill="#ffe3ab"/>
+        </svg>
+        <section id="study-joints" aria-label="Modeled movement" hidden>
+          <h3 id="study-joint-title">Thumb angles</h3>
+          <button type="button" aria-pressed="false"><span>Base spread</span><b></b></button>
+          <button type="button" aria-pressed="false"><span>Knuckle</span><b></b></button>
+          <button type="button" aria-pressed="false"><span>Tip joint</span><b></b></button>
+          <button type="button" aria-pressed="false"><span>Thumb pad</span><b></b></button>
+          <small>Pick a point to locate it</small>
+        </section>
+        <span id="study-loader" role="status" hidden></span>
         <div id="study-legend">
           <span id="study-time"></span>
           <h2 id="study-phase"></h2>
           <span id="study-explain"></span>
+          <div id="study-key" hidden></div>
         </div>
         <div id="study-clearance" title="Height of the bottom of the ball relative to the lane surface">
           <span>Above lane</span><strong id="study-height"></strong> cm
@@ -293,6 +320,7 @@
           <div><small>At release</small><strong id="study-rpm"></strong> rpm</div>
           <div><small title="Modeled torque about the starting roll axis, in the ball’s frame">Roll torque</small><strong id="study-torque"></strong> N·m</div>
           <span class="study-flex"></span>
+          <button type="button" id="study-loop" aria-pressed="false" title="Repeat just the release and the start of the follow-through">Loop release</button>
           <button type="button" id="study-play">Play</button>
           <select id="study-rate" aria-label="Playback speed">
             <option value=".015625">1/64×</option>
@@ -362,6 +390,9 @@
   <script src="js/pad-motion.js"></script>
   <script src="js/release.js"></script>
   <script src="js/study.js"></script>
+  <script src="js/hand-motion.js"></script>
+  <script src="js/arm-anatomy.js"></script>
+  <script src="js/arm-tissue.js"></script>
   <script src="js/approach.js"></script>
   <script type="module" src="js/main.js"></script>
 </body>

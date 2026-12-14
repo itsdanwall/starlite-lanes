@@ -183,6 +183,25 @@ const Release = (function () {
     return z < -1.45 && Math.abs(x) < -z * 0.65 && y >= z * 0.045 && y < -z * 0.38;
   }
 
+  // B/Y marks thumb lift only. Let the tracked wrist carry the ball for
+  // about a diameter. Lock the interval on that edge so the aim and wrist
+  // turn keep updating while the time of separation stays predictable.
+  function thumbLift(tracker, t, previous=null, radius=RADIUS) {
+    const a=tracker.samples.at(-2),b=tracker.samples.at(-1);
+    if(!a||!b||b.t!==t||b.t<=a.t||b.t-a.t>FRESH||a.piece!==b.piece||
+       a.emulated||b.emulated||a.settling||b.settling||a.drifted||b.drifted)return null;
+    if(previous)return b.piece===previous.piece?previous:null;
+    const start=crossing(a.t,b.t,1,0);
+    if(!ready(tracker,t,start))return null;
+    const motion=measure(tracker,start);
+    if(!motion)return null;
+    const [x,,z]=motion.v;
+    if(!(z< -1.1&&Math.abs(x)< -z))return null;
+    const speed=GAIN*Math.hypot(x,z);
+    const duration=liftModel.finish(speed,radius);
+    return {start,end:start+duration,duration,speed,piece:b.piece};
+  }
+
   function ballCenter(pos, quat, hand, out, angle=0) {
     const palm = axes(quat, hand).palm;
     out[0] = pos[0] + HOLD * palm[0]; out[1] = pos[1] + HOLD * palm[1]; out[2] = pos[2] + HOLD * palm[2];
@@ -551,14 +570,14 @@ const Release = (function () {
       localAxis = ballMath.rotate([-x,-y,-z,w],axis);
     }
     out.lift = liftModel.estimate({speed,snap,turn,radius,ball:opts.ball,mass:opts.mass,
-      localAxis,twoHanded:opts.twoHanded,noThumb:opts.noThumb,lead:opts.thumbLead,contact:opts.contact});
+      localAxis,twoHanded:opts.twoHanded,noThumb:opts.noThumb,lead:opts.thumbLead,autoLead:opts.autoLead,contact:opts.contact});
     const w = out.lift.rate;
     out.wx = w * axis[0]; out.wy = w * axis[1]; out.wz = w * axis[2];
     if(opts.ball&&out.q&&!opts.prescribedStart)rotationModel.tracked(out,opts.ball,opts.hand,axis);
     return out;
   }
 
-  return { heldPath, crossing, rollOff, mount, fitMount, neutralAngle, adjustGrip, swingBottom, attitude, LET_GO, WAIT:SPEED_WINDOW, ballCenter, createTracker, track, reset, ready, compute, spinAxis, rollAxis, finishRelease };
+  return { heldPath, crossing, rollOff, mount, fitMount, neutralAngle, adjustGrip, thumbLift, swingBottom, attitude, LET_GO, WAIT:SPEED_WINDOW, ballCenter, createTracker, track, reset, ready, compute, spinAxis, rollAxis, finishRelease };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = Release;

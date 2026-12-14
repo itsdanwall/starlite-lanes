@@ -247,6 +247,7 @@ export function createPanels(THREE) {
       if (s.lift) {
         const lift = s.lift;
         const lead = (lift.twoHanded ? "Two hands · " : "") + (lift.noThumb ? "No thumb" :
+          lift.autoLead!=null ? "Auto finish · "+Math.round(lift.autoLead*1000)+" ms" :
           lift.thumbLead == null ? "Estimated lift" : "Thumb lead ≈ " + Math.round(lift.thumbLead*1000) + " ms");
         c.fillStyle = TEAL; c.font = "700 21px " + FONT;
         fit(c, lead + "   ·   " + Math.round(lift.carried*30/Math.PI) + " → " + Math.round(r.revs) + " rpm", TX, 417, TW);
@@ -254,7 +255,11 @@ export function createPanels(THREE) {
     } else {
       c.fillStyle = GOLD; c.font = "700 32px " + FONT;
       c.fillText("First roll", TX, 100);
-      const steps = s.releaseMode === "roll" ? [
+      const steps = s.releaseMode === "thumb" ? [
+        ["Hold B or Y with your thumb", "B on the right hand, Y on the left."],
+        ["Swing forward", "Lift your thumb just before your ankle."],
+        ["Keep hold of the handle", "Follow through. The fingers finish the roll."],
+      ] : s.releaseMode === "roll" ? [
         ["Hold side grip and B or Y", "B on the right hand, Y on the left."],
         ["Lift your thumb first", "Feel a light tick. Keep holding the handle."],
         ["Ease off the side button", "Use your middle finger to time the roll."],
@@ -278,14 +283,14 @@ export function createPanels(THREE) {
     }
 
     // The coach: the advice for this shot, then the tip for the next ball.
-    const lines = (s.coach || []).filter(Boolean).concat(s.tip ? [s.tip] : []);
+    const lines = s.retry ? [s.retry] : (s.coach || []).filter(Boolean).concat(s.tip ? [s.tip] : []);
     if (lines.length) {
       c.font = "400 28px " + FONT;
       const wrapped = [];
       lines.forEach(function (t, i) { wrapLines(c, t, TW - 32).forEach(function (l) { wrapped.push({ text: l, tip: s.tip && i === lines.length - 1, head: i === 0 && !!(s.coach || []).length }); }); });
       const shown = wrapped.slice(0, 8), boxY = 436, boxH = h - boxY - 20;
       c.fillStyle = "#10243a"; c.beginPath(); c.roundRect(TX - 10, boxY, TW + 10, boxH, 14); c.fill();
-      c.fillStyle = TEAL; c.font = "700 19px " + FONT; c.fillText("COACH", TX + 6, boxY + 20);
+      c.fillStyle = TEAL; c.font = "700 19px " + FONT; c.fillText(s.retry?"TRY AGAIN  ·  NO BALL COUNTED":"COACH", TX + 6, boxY + 20);
       shown.forEach(function (l, i) {
         c.fillStyle = l.tip ? GOLD : l.head ? INK : "#bdf3ec"; c.font = (l.head ? "700 " : "400 ") + "28px " + FONT;
         c.fillText(l.text, TX + 6, boxY + 54 + i * 36);
