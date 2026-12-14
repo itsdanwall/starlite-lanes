@@ -225,7 +225,69 @@ function throwingGrip(T,g){
     g.computeVertexNormals();
     return true;
   }
-  return {frame,update};
+  return {frame,update,exitWrist,origin};
+}
+
+// Side-view film shows the wrist climbing the back of the ball while
+// the pads still point down. A controller cannot turn inside a closed
+// fist. Supply the missing part of that roll about the finger chord's
+// axis. This is a drawing transform on a fresh copy of the grip pose.
+function deliveryRoll(T,mesh,side,grip){
+  const sign=side==="left"?-1:1,axis=new T.Vector3(0,0,sign);
+  const local=new T.Quaternion(),world=new T.Quaternion(),inv=new T.Quaternion();
+  const centre=new T.Vector3(),shift=new T.Vector3(),wrist=new T.Vector3();
+  const zero=[0,0,0],id=[0,0,0,1];
+  const {smoothstep,clamp}=T.MathUtils;
+  function pitch(q,pose,speed){
+    // Only assist the forward swing. Count any pitch already supplied
+    // by the bowler, and taper out for a nearly horizontal handle.
+    const {x,y,z,w}=q;
+    const up=1-2*(x*x+z*z),back=sign*2*(x*y+w*z);
+    const measured=Math.atan2(back,Math.max(.1,up));
+    const goal=.24+.38*smoothstep(pose,0,2)+.32*smoothstep(pose,2,3);
+    return clamp(goal-measured,0,1.12)*smoothstep(speed,1,4)*smoothstep(up,.15,.72);
+  }
+  function held(centreWorld,ballQ,pose,speed){
+    const a=pitch(mesh.quaternion,pose,speed);
+    grip.frame.reach=smoothstep(a,0,.36);
+    if(!a)return;
+    local.setFromAxisAngle(axis,a);
+    inv.copy(mesh.quaternion).invert();
+    world.copy(mesh.quaternion).multiply(local).multiply(inv);
+    centre.fromArray(centreWorld);
+    mesh.position.sub(centre).applyQuaternion(world).add(centre);
+    mesh.quaternion.multiply(local);
+    ballQ.premultiply(world);
+  }
+  function exit(q,angle,speed){
+    const pose=new T.Quaternion().fromArray(q);
+    const amount=pitch(pose,3,speed);
+    const direction=axis.clone().applyQuaternion(pose);
+    const centre=Release.ballCenter(zero,id,side,[],angle);
+    return {amount,direction,centre};
+  }
+  function free(state,age,ballQ){
+    if(!state?.amount||age>=.32)return;
+    const {amount,direction}=state;
+    // Rejoin the simulated cover gradually, leaving the launch pose,
+    // inertia, spin calculation and replay samples untouched.
+    world.setFromAxisAngle(direction,amount*(1-smoothstep(age,0,.32)));
+    ballQ.premultiply(world);
+    if(age>=.16||!mesh.visible)return;
+    grip.frame.reach=smoothstep(amount,0,.36)*(1-smoothstep(age,.034,.11));
+    // The wrist keeps rising as the fingers peel up. Let the palm open
+    // before the wrist offset settles back to the controller.
+    centre.fromArray(state.centre);
+    wrist.lerpVectors(grip.exitWrist,grip.origin,smoothstep(age,0,.145));wrist.x*=sign;
+    local.setFromAxisAngle(axis,amount);
+    shift.copy(wrist).sub(centre).applyQuaternion(local).add(centre).sub(wrist)
+      .multiplyScalar(1-smoothstep(age,.039,.16));
+    local.setFromAxisAngle(axis,amount*(1-smoothstep(age,0,.026)));
+    shift.add(wrist).sub(centre.copy(wrist).applyQuaternion(local));
+    mesh.position.add(shift.applyQuaternion(mesh.quaternion));
+    mesh.quaternion.multiply(local);
+  }
+  return {held,exit,free};
 }
 
 export function buildHand(T,side,attached=false) {
@@ -235,6 +297,7 @@ export function buildHand(T,side,attached=false) {
   const rig=mesh.geometry.userData.arm;
   const sleeve=rig&&trackedArm(T,mesh,side,rig.first);
   const grip=rig&&throwingGrip(T,mesh.geometry);
+  const roll=rig&&deliveryRoll(T,mesh,side,grip);
   let value=4,cup=0,angle=0;
   let inspected=false;
   function dress(eye,look,cover,headRight,anatomy=false){
@@ -248,6 +311,7 @@ export function buildHand(T,side,attached=false) {
   if(side==="left")mesh.scale.x=-1;
   function pose(open,guide=0,pivot=0){
     value=open;cup=guide;angle=pivot;
+    if(grip)grip.frame.reach=0;
   }
   function follow(age,pivot){
     pose(3+T.MathUtils.clamp(age/followTime,0,1),0,pivot);
@@ -280,5 +344,5 @@ export function buildHand(T,side,attached=false) {
     pose(4,cup);
   }
   if(!attached)pose(4);
-  return { mesh,pose,follow,inspect,support,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
+  return { mesh,pose,follow,roll,inspect,support,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
 }

@@ -180,7 +180,11 @@ export function trackedArm(T,mesh,side,first){
     const radius=forearm*length/(forearm+upper);
     const span=(reach*reach+radius*radius-(length-radius)**2)/(2*reach);
     const bend=Math.sqrt(Math.max(0,radius*radius-span*span));
-    elbow.copy(joint).addScaledVector(along,span).addScaledVector(pole,bend);
+    // The moving glove climbs the ball during delivery. Treating that
+    // as a shorter reach pulls the elbow back just as it should extend.
+    const extension=(frame.reach||0)*T.MathUtils.smoothstep(d,.26,.44);
+    const height=bend+(Math.min(bend,.018)-bend)*extension;
+    elbow.copy(joint).addScaledVector(along,span).addScaledVector(pole,height);
     fore.subVectors(elbow,joint).normalize();
     upperDir.subVectors(shoulder,elbow).normalize();
     lateral.set(s*c,0,-s*sn);local(lateral);

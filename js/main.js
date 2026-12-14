@@ -1067,6 +1067,9 @@ function updateHold(t) {
   buzz(hands[released], 0.8, 40);
   hands[released].separated=r.sampledAt;
   hands[released].exitPivot=r.angle;
+  const hand=hands[released];
+  hand.exitRoll=hand.glove.roll.exit(r.handPose,r.angle,
+    pending.twoHanded||releaseMode==="fingers"?0:Math.max(0,-hand.swing[2]));
   hold.thrower = released;
   // The bowler up is whichever hand they just threw with: boards, pocket and coaching follow it.
   const seat = Match.next(match).seat;
@@ -1250,11 +1253,14 @@ function posePins() {
   }
 }
 
-function poseBall() {
+function poseBall(t) {
   axisRod.visible = false;
   if (sim.ball) {
     const b = sim.ball;
-    alley.setBall(sim.ballCenter(tmp), quat.set(b.qx, b.qy, b.qz, b.qw));
+    quat.set(b.qx,b.qy,b.qz,b.qw);
+    const h=hands[hold.thrower];
+    if(h&&t!==undefined)h.glove.roll.free(h.exitRoll,Math.max(0,t-h.separated),quat);
+    alley.setBall(sim.ballCenter(tmp),quat);
   } else if (holder) {
     const h = hands[holder];
     const angle=hold.opening.angle;
@@ -1262,7 +1268,11 @@ function poseBall() {
     // Rest the hand and ball together if tracking goes below the floor.
     if (tmp[1]<ballSpec.radius) h.mesh.position.y+=ballSpec.radius-tmp[1];
     tmp[1]=Math.max(ballSpec.radius,tmp[1]);
-    alley.setBall(tmp, heldBallQuat(holder, h.quat, quat,angle));
+    heldBallQuat(holder,h.quat,quat,angle);
+    if(t!==undefined&&h.tracked&&releaseMode!=="fingers"&&t-lastSupport>=.25){
+      h.glove.roll.held(tmp,quat,hold.opening.pose,-h.swing[2]);
+    }
+    alley.setBall(tmp,quat);
     const guide=hands[holder==="right"?"left":"right"];
     if(guide.tracked && (guide.trigger>.5||guide.squeeze>.5))guide.glove.support(tmp);
     // The axis the ball would roll about if let go now, as the release will read the hand.
@@ -1382,7 +1392,7 @@ function frame(timeMs, xrFrame) {
     else if(h.separated!==undefined)h.glove.follow(t-h.separated,h.exitPivot);
     else h.glove.pose(4);
   }
-  poseBall();
+  poseBall(t);
 
   // Which board the player's head is over, for the feedback screen. Redrawing it is a canvas pass
   // and a texture upload, so a head swaying on a board line must not redraw it every frame.
