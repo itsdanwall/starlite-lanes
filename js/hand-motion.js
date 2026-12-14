@@ -170,6 +170,10 @@ const HandMotion=(()=>{
       const k=Math.min(1,a<limit-.075?limit:limit+(a-limit+.075)**2/.3);
       return add(scale(u,k),scale(unit(sub(dir,scale(u,a))),Math.sqrt(1-k*k)));
     }
+    // A relaxed controller finish leaves some daylight between the
+    // returning pads and thumb. The reduction starts after separation
+    // and fades out as the hand returns to rest.
+    const close=view.relaxedFinish?1-.6*curve(t,4,45)*(1-curve(t,83,165)):1;
     function inserted(ring){
       const sign=ring?1:-1,k=ring?16:11;
       const duration=clamp(lead*(ring?1.06:.72),ring?19:16,ring?34:26);
@@ -189,7 +193,7 @@ const HandMotion=(()=>{
         const u=curve(elapsed,i*1.6,(ring?49:56)+(elapsed-t)+i*(ring?2:2.8));
         const curl=curve(t-12*clamp((.46-arc)/.26),(ring?9:21)+i*2.5,(ring?54:80)+i*2);
         const release=curve(t,73+i*4,168+i*6);
-        const bend=(ring?[17,48,84]:[11,37,72])[i]+curl*(ring?[17,47,58]:[17,44,47])[i]
+        const bend=(ring?[17,48,84]:[11,37,72])[i]+close*curl*(ring?[17,47,58]:[17,44,47])[i]
           -release*(ring?[14,32,51]:[13,27,33])[i];
         const free=direction(bend,sign*(ring?[5,0,-2]:[4,2,-1])[i]);
         const dir=toward(unit(sub(held[i+1],held[i])),free,u);
@@ -210,7 +214,7 @@ const HandMotion=(()=>{
         const curl=curve(t,(little?6:14)+lag,(little?56:77)+lag);
         const relax=curve(t,(little?65:84)+lag,171+lag);
         const bend=rest[i]-peel*(little?[4,9,15]:[12,21,26])[i]
-          +curl*(little?[36,70,93]:[12,23,34])[i]-relax*(little?[16,28,39]:[4,12,17])[i];
+          +close*curl*(little?[36,70,93]:[12,23,34])[i]-relax*(little?[16,28,39]:[4,12,17])[i];
         const splay=sign*([11,8,4][i]+peel*[1,1,1][i]-curl*[8,6,5][i]);
         q[k+i+1]=add(q[k+i],scale(direction(bend,splay),lengths[i]));
       }

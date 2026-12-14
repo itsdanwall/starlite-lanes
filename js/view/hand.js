@@ -154,7 +154,7 @@ function fitGlove(T,attached=false) {
 // the Lab rig in local grip space, then unwind its authored palm turn
 // after contact so it doesn't add a second swing to the controller.
 const followTime=.20;
-const delivery={hand:"right",thumb:-.03,interval:.03,lift:{},release:{}};
+const delivery={hand:"right",thumb:-.03,interval:.03,lift:{},release:{},relaxedFinish:true};
 function throwingGrip(T,g){
   const {relaxed,cupped}=g.userData,pos=g.attributes.position;
   const sample={handQ:[0,0,0,1],handP:[0,0,0],p:[]};

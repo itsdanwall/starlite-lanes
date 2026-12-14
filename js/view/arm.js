@@ -1,6 +1,6 @@
 // Dress the two first-person wrists without introducing a new draw or a
 // second owner of the hand. The measured grip and head are read-only.
-// Longitudinal coordinate is 0 at the band, 1 at the elbow, 2 behind
+// Longitudinal coordinate is 0 at the band, 1 at the elbow, 2 at
 // the shoulder. The small changes in diameter make cloth gather at bends.
 import { binary } from "./assets.js";
 import { skeleton,softTissue } from "./anatomy.js";
@@ -19,7 +19,8 @@ const rings=[
   [1.26,.049,.048],[1.31,.051,.051],[1.32,.057,.057],[1.34,.058,.058],
   [1.37,.057,.058],[1.44,.061,.062],
   [1.5,.067,.066],[1.66,.071,.073],[1.82,.075,.077],[2,.078,.08],
-  [2.08,.081,.081],[2.18,.087,.089],[2.29,.091,.094],[2.42,.095,.10],[2.48,.00001,.00001]
+  [2.08,.081,.082],[2.17,.083,.084],[2.27,.085,.086],
+  [2.36,.084,.085],[2.445,.077,.077],[2.48,.00001,.00001]
 ];
 // The closed shape at rest also supplies UVs when setting up the VBO.
 export const rest=[...band,...rings.map(([u,a,b])=>[cuffEnd+u*.28,a,b])];
@@ -58,7 +59,7 @@ export function cloth(g){
     g.strokeStyle="rgba(81,42,26,"+(.03+rand()*.12)+")";
     g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+1,y+2,x+rand()*4-2,y+2+rand()*3);g.stroke();
   }
-  for(const [y,h,tint] of [[762,7,"#1b1b22"],[770,4,"#b27244"],[776,2,"#e2bb7c"],[878,20,"#242431"]]){
+  for(const [y,h,tint] of [[762,7,"#1b1b22"],[770,4,"#b27244"],[776,2,"#e2bb7c"],[881,6,"#242431"],[897,127,"#323846"]]){
     g.fillStyle=tint;g.fillRect(512,y,512,h);
   }
 }
@@ -151,10 +152,10 @@ export function trackedArm(T,mesh,side,first){
     const heading=headRight?Math.atan2(-headRight.z,headRight.x):Math.atan2(-look.x,-look.z);
     const yaw=heading-.64*Math.sin(heading),c=Math.cos(yaw),sn=Math.sin(yaw);
     shoulder.set(s*.18*c+.115*sn,-.215,.115*c-s*.18*sn).add(eye).sub(mesh.position);
-    // Carry the shoulder into the back of the jersey. Even looking
-    // down an arm, the hidden closing seam lies behind both eyes.
-    collar.set(.385*sn+s*.053*c,-.14,.385*c-s*.053*sn);
-    collar.addScaledVector(look,-Math.max(0,collar.dot(look)+.085));
+    // Join the upper sleeve to the neck, keeping the closing seam behind
+    // both eyes even if the player turns or looks directly at the floor.
+    collar.set(.176*sn+s*.115*c,-.172,.176*c-s*.115*sn);
+    collar.addScaledVector(look,-Math.max(0,collar.dot(look)+.012));
     collar.add(eye).sub(mesh.position);
     local(collar);
     local(shoulder);
@@ -189,7 +190,10 @@ export function trackedArm(T,mesh,side,first){
     // The radius turns with the palm, the ulna with the elbow. Carry
     // the skin around that axis instead of rolling the whole upper arm.
     const twist=Math.atan2(-Math.cos(state.pronation),-Math.sin(state.pronation));
+    // The headset shoulder is an aiming target. Only the solved shoulder
+    // ends the upper arm, including on a reach beyond the nominal span.
     elbow.fromArray(state.elbow).multiplyScalar(.001);
+    shoulder.fromArray(state.shoulder).multiplyScalar(.001);
     fore.subVectors(elbow,joint).normalize();
     if(anatomy&&!inspect)inspect=inspection(T,mesh);
     if(inspect)inspect(state,load,anatomy);
@@ -209,7 +213,8 @@ export function trackedArm(T,mesh,side,first){
         c.copy(joint).addScaledVector(fore,cuffEnd-band[0][0]-.012).lerp(elbow,u);
       }else if(u<1.78)c.lerpVectors(elbow,shoulder,u-1);
       else {
-        // The rounded raglan seam starts about 7 cm before the joint.
+        // Round the deltoid into the shirt without continuing the shaft
+        // of the upper arm past the shoulder socket.
         const h=(u-1.78)/.70;
         c.lerpVectors(elbow,shoulder,.78).multiplyScalar((1-h)*(1-h))
           .addScaledVector(shoulder,2*h*(1-h)).addScaledVector(collar,h*h);
