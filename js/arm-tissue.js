@@ -281,8 +281,8 @@ const ArmTissue=(()=>{
     const r=u*u*(3-2*u);
     return add(mix(a,b,r),add(scale(ta,u*(1-u)**2),scale(tb,u*u*(u-1))));
   }
-  const steps=4;
-  function create(){
+  function create(live=false){
+    const steps=live?2:4;
     let built=false;
     const mesh={names:[],spans:[]};
     function layout(items){
@@ -290,7 +290,7 @@ const ArmTissue=(()=>{
       let start=0;
       items.forEach(({label,group,controls},owner)=>{
         const rings=steps*(controls.length-1)+1;
-        const sides=group===5?10:group===6?12:16;
+        const sides=live?7:group===5?10:group===6?12:16;
         const first=index.length;
         for(let i=1;i<rings;i++)for(let j=0;j<sides;j++){
           const a=start+(i-1)*sides+j,b=start+(i-1)*sides+(j+1)%sides;

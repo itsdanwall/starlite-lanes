@@ -33,7 +33,7 @@ const STORE = "bowling-vr/settings";
 // `ball` always the one the bowler up is holding (ballSeat says whose it is); drill: a Coach.DRILLS id.
 // approach: "stand" (deliver from where you are) | "walk" (the alley walks you to the line as you swing: approach.js);
 // tempo: that walk's pace as Approach has learned it (null: not yet).
-const DEFAULTS = { ball: Object.assign({}, Balls.DEFAULT), pattern: "house", transition: 1, showOil: false, showTrace: true, mode: "game", fouls: true, sound: true,
+const DEFAULTS = { ball: Object.assign({}, Balls.DEFAULT), pattern: "house", transition: 1, showOil: false, showTrace: true, armView: "natural", mode: "game", fouls: true, sound: true,
   players: 1, hands: ["right", "right", "right", "right"], balls: [], ballSeat: 0, drill: "10", approach: "stand", tempo: null };
 const settingSave = Autosave.slot(STORE, JSON.parse);
 const settings = Object.assign({}, DEFAULTS, settingSave.load({}));
@@ -389,6 +389,14 @@ function resetGrip() {
   showSaveStatus(gripSave.write(grip));
   drawStats();
 }
+let armView=new URLSearchParams(location.search).get("arm")||settings.armView;
+if(armView!=="anatomy")armView="natural";
+byId("arm-view").value=armView;
+function setArmView(id){
+  armView=settings.armView=byId("arm-view").value=id;
+  save();
+}
+byId("arm-view").onchange=e=>setArmView(e.target.value);
 byId("release-mode").onchange = e => setMode(e.target.value);
 byId("reset-grip").onclick = resetGrip;
 showGrip();
@@ -602,6 +610,10 @@ function pages() {
         { label: "Ball path", value: settings.showTrace,
           options: [{ id: false, name: "Hidden" }, { id: true, name: "Traced", blurb: "Draw each shot on the lane: blue while skidding, orange while hooking, green once rolling." }],
           pick: function (id) { settings.showTrace = id; if (!id) alley.showTrace(null); save(); } },
+        { label: "Throwing arm", value: armView,
+          options: [{id:"natural",name:"Natural",blurb:"See your bowling glove and forearm."},
+            {id:"anatomy",name:"Anatomy",blurb:"Watch the bones, muscles and tendons move as you bowl. Finger and elbow positions are estimated."}],
+          pick:setArmView },
         { button: "Strip and re-oil the lane", click: function () { sim.oilLane(settings.pattern); refreshOil(); drawStats(); } },
       ] },
     { title: "Game",
@@ -1054,6 +1066,7 @@ function updateHold(t) {
   if (approach.tempo !== settings.tempo) { settings.tempo = approach.tempo; save(); }
   buzz(hands[released], 0.8, 40);
   hands[released].separated=r.sampledAt;
+  hands[released].exitPivot=r.angle;
   hold.thrower = released;
   // The bowler up is whichever hand they just threw with: boards, pocket and coaching follow it.
   const seat = Match.next(match).seat;
@@ -1365,8 +1378,9 @@ function frame(timeMs, xrFrame) {
   }
   for (const side of ["left","right"]) {
     const h=hands[side];
-    const free=h.separated===undefined?1:Math.min(1,Math.max(0,(t-h.separated)/.065));
-    h.glove.pose(side===holder ? hold.opening.pose : 3+free*(2-free));
+    if(side===holder)h.glove.pose(hold.opening.pose,0,hold.opening.angle);
+    else if(h.separated!==undefined)h.glove.follow(t-h.separated,h.exitPivot);
+    else h.glove.pose(4);
   }
   poseBall();
 
@@ -1387,8 +1401,9 @@ function frame(timeMs, xrFrame) {
   alley.update(dt, renderer, replay.active);
   if(hands.left.mesh.visible||hands.right.mesh.visible){
     shoulderRight.setFromMatrixColumn(camera.matrixWorld,0);
-    hands.left.glove.dress(vec,vec2,coverMesh,shoulderRight);
-    hands.right.glove.dress(vec,vec2,coverMesh,shoulderRight);
+    const inspect=armView==="anatomy"&&(holder||handOf(Match.next(match).seat));
+    hands.left.glove.dress(vec,vec2,coverMesh,shoulderRight,inspect==="left");
+    hands.right.glove.dress(vec,vec2,coverMesh,shoulderRight,inspect==="right");
   }
   if (replay.active && !replay.draw(dt, renderer, restoreDeck)) stopReplay();
   watchStrike.hidden = phase !== "ready" || menuOpen;

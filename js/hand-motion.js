@@ -1,5 +1,5 @@
 /*
- * Desktop inspection only. Reconstruct the bowling hand in grip space
+ * Release Lab and WebXR. Reconstruct the bowling hand in grip space
  * from the time of each pad's last contact. The launch is read-only.
  * Coordinates here are in millimetres, time in milliseconds. The final
  * vertex buffer is in metres and is mirrored as a whole for a left hand.

@@ -1,7 +1,7 @@
 // One welded, articulated glove. All poses have the same topology. The wrist
 // and grip use WebXR metres, +X out of a right hand, -Y towards the fingers.
 // Source and binding are in tools/rolling-models.py and tools/hand-rig.py.
-import { cloth,cuffEnd,rest,steps,movingTail,trackedArm } from "./arm.js";
+import { cloth,cuffEnd,rest,steps,trackedArm } from "./arm.js";
 import { binary } from "./assets.js";
 const [skin,map]=await Promise.all([binary("glove.bin"),binary("hand-rig.bin")]);
 let joints,leather,nearby;
@@ -114,28 +114,21 @@ function fitGlove(T,attached=false) {
     g.setAttribute("color",new T.Float32BufferAttribute(colors,3));
     return g;
   }
+  joints??=HandMotion.bind(map);
+  if(n!==joints.n)throw Error("Hand topology differs from the release rig");
+  const g=new T.BufferGeometry();
+  g.userData.relaxed=new Float32Array(open);
+  g.userData.cupped=new Float32Array(read(5));
   if(attached){
     // The lab can show two hands. Each needs its own mutable skin.
-    joints??=HandMotion.bind(map);
-    if(n!==joints.n)throw Error("Hand topology differs from the release rig");
-    const g=new T.BufferGeometry();
     g.setIndex(index);
     g.setAttribute("position",new T.Float32BufferAttribute(open,3).setUsage(T.DynamicDrawUsage));
     g.computeVertexNormals();
     g.attributes.normal.setUsage(T.DynamicDrawUsage);
     g.userData.glove=true;
-    g.userData.relaxed=new Float32Array(open);
-    g.userData.cupped=new Float32Array(read(5));
     return finish(g);
   }
-  // Live VR keeps its baked grip poses and tracked sleeve.
-  const poses=Array.from({length:6},(_,i)=>i===4?open:read(i));
-  const rings=[[.039,.018,.030],[.043,.027,.037],[.046,.029,.038],
-    [.048,.030,.039],[.05,.03,.039],[.051,.029,.038],
-    [.083,.029,.037],[.084,.03,.038],[.087,.03,.038],
-    [cuffEnd,.028,.035],...rest];
-  const wrists=poses.map((p,i)=>FingerLift.wristFrame(i===5?0:i));
-  rings.forEach(([y,rx,rz],j)=>{
+  rest.forEach(([y,rx,rz],j)=>{
     for(let i=0;i<=steps;i++){
       const a=(i/steps-.5)*2*Math.PI;
       const x=.008+rx*Math.cos(a),z=.002-rz*Math.sin(a);
@@ -145,22 +138,94 @@ function fitGlove(T,attached=false) {
       uv.push(.501+i/steps*.498,1-clothY);
       const light=1-.23*T.MathUtils.smoothstep(y,.524,.77);
       colors.push(light,light,light);
-      poses.forEach((p,j)=>{
-        const {q,delta}=wrists[j];
-        p.push(...Balls.rotate(q,[x,y,z]).map((v,k)=>v+delta[k]));
-      });
+      open.push(x,y,z);
     }
   });
-  const shapes=poses.map(verts=>{
-    const g=new T.BufferGeometry();
-    g.setAttribute("position",new T.Float32BufferAttribute(verts,3));
-    g.setIndex(index);g.computeVertexNormals();
-    return g;
-  });
-  const g=shapes[0];
-  for(const attr of ["position","normal"])g.morphAttributes[attr]=shapes.slice(1).map(s=>s.attributes[attr]);
-  g.userData.arm={first:movingTail(T,g),wrists};
+  g.setIndex(index);
+  g.setAttribute("position",new T.Float32BufferAttribute(open,3).setUsage(T.DynamicDrawUsage));
+  g.computeVertexNormals();
+  g.attributes.normal.setUsage(T.DynamicDrawUsage);
+  g.boundingSphere=new T.Sphere(new T.Vector3(),1.44);
+  g.userData.arm={first:n};
   return finish(g);
+}
+
+// The live hand is already tracked through the follow-through. Sample
+// the Lab rig in local grip space, then unwind its authored palm turn
+// after contact so it doesn't add a second swing to the controller.
+const followTime=.20;
+const delivery={hand:"right",thumb:-.03,interval:.03,lift:{},release:{}};
+function throwingGrip(T,g){
+  const {relaxed,cupped}=g.userData,pos=g.attributes.position;
+  const sample={handQ:[0,0,0,1],handP:[0,0,0],p:[]};
+  // With a real controller the wrist has already travelled with the arm.
+  // Retain the last contact point instead of playing that travel twice.
+  const exit=HandMotion.skeleton(delivery,{...sample,t:0,fingerAngle:0,p:[0,0,0]});
+  const exitWrist=new T.Vector3().fromArray(exit.wrist).multiplyScalar(.001);
+  const frame={wrist:new T.Vector3(),up:new T.Vector3(),across:new T.Vector3()};
+  const {wrist,up,across}=frame;
+  const origin=new T.Vector3(.008,.039,.002),v=new T.Vector3(),pivot=new T.Vector3();
+  const basis=new T.Matrix4(),turn=new T.Quaternion(),identity=new T.Quaternion();
+  // Keep the grip's anatomical landmarks in the same local frame as
+  // the skin when unwinding the reference swing. Only the palm follows
+  // this transform. The controller supplies world position and rotation.
+  function transform(f){
+    f.q=f.q.map(q=>v.fromArray(q).multiplyScalar(.001).sub(pivot)
+      .applyQuaternion(turn).add(wrist).multiplyScalar(1000).toArray());
+    f.wrist=wrist.clone().multiplyScalar(1000).toArray();
+    for(const key of ["across","up","side","thumbUp","thumbAxis"])
+      f[key]=v.fromArray(f[key]).applyQuaternion(turn).toArray();
+    return f;
+  }
+  const rest=HandMotion.skeleton(delivery,{...sample,t:followTime,fingerAngle:0,p:[-.6,0,0]});
+  wrist.copy(origin);pivot.fromArray(rest.wrist).multiplyScalar(.001);
+  basis.makeBasis(across.fromArray(rest.across),up.fromArray(rest.up),v.fromArray(rest.side));
+  turn.setFromRotationMatrix(basis).invert();transform(rest);
+  let last,cupLast,angleLast;
+  function update(value,cup,angle){
+    if(value===last&&cup===cupLast&&angle===angleLast)return false;
+    last=value;cupLast=cup;angleLast=angle;
+    const out=pos.array;
+    if(value===4){
+      frame.hand=rest;frame.load=cup;
+      wrist.copy(origin);up.set(0,1,0);across.set(1,0,0);
+      if(!cup)out.set(relaxed);
+      else for(let i=0;i<relaxed.length;i++)out[i]=relaxed[i]+cup*(cupped[i]-relaxed[i]);
+    }else{
+      // Grip 0..2 slides the thumb, 2..3 rolls the pads off the lips.
+      // Keep the measured pivot independent of the visual joint timing.
+      const t=value<2?delivery.thumb-.045*(1-value/2):
+        value<3?delivery.interval*(value-3):followTime*(value-3);
+      sample.t=t;sample.fingerAngle=angle;
+      Release.ballCenter(sample.handP,sample.handQ,"right",sample.p,angle);
+      if(t>0)sample.p[0]-=t*2;
+      const f=joints.pose(delivery,sample,out);
+      frame.hand=f;frame.load=1-T.MathUtils.smoothstep(value,2.35,3.1);
+      wrist.fromArray(f.wrist).multiplyScalar(.001);
+      up.fromArray(f.up);across.fromArray(f.across);
+      if(t>0){
+        // Keep independent knuckle curls as the strap settles back onto
+        // the tracked wrist. Only the last part blends to the idle glove.
+        const unwind=T.MathUtils.smoothstep(t,0,.096);
+        const settle=T.MathUtils.smoothstep(t,0,.145);
+        const open=T.MathUtils.smoothstep(t,.09,followTime);
+        basis.makeBasis(across,up,v.fromArray(f.side));
+        turn.setFromRotationMatrix(basis).invert().slerp(identity,1-unwind);
+        up.applyQuaternion(turn);across.applyQuaternion(turn);
+        pivot.copy(wrist);wrist.copy(exitWrist).lerp(origin,settle);
+        transform(f);
+        for(let i=0;i<relaxed.length;i+=3){
+          v.fromArray(out,i).sub(pivot).applyQuaternion(turn).add(wrist);
+          out[i]=v.x+open*(relaxed[i]-v.x);
+          out[i+1]=v.y+open*(relaxed[i+1]-v.y);
+          out[i+2]=v.z+open*(relaxed[i+2]-v.z);
+        }
+      }
+    }
+    g.computeVertexNormals();
+    return true;
+  }
+  return {frame,update};
 }
 
 export function buildHand(T,side,attached=false) {
@@ -168,17 +233,24 @@ export function buildHand(T,side,attached=false) {
   const mesh=new T.Mesh(fitGlove(T,attached),leather);
   if(attached)mesh.frustumCulled=false;
   const rig=mesh.geometry.userData.arm;
-  const sleeve=rig&&trackedArm(T,mesh,side,rig.first,rig.wrists);
-  function dress(eye,look,cover,headRight){
+  const sleeve=rig&&trackedArm(T,mesh,side,rig.first);
+  const grip=rig&&throwingGrip(T,mesh.geometry);
+  let value=4,cup=0,angle=0;
+  let inspected=false;
+  function dress(eye,look,cover,headRight,anatomy=false){
     if(!mesh.visible||!sleeve)return;
     if(cover?.visible)nearby.set(cover.position.x,cover.position.y,cover.position.z,LaneSpec.BALL_RADIUS);
     else nearby.w=0;
-    sleeve(eye,look,cover,headRight);
+    const changed=grip.update(value,cup,angle);
+    sleeve(eye,look,cover,headRight,grip.frame,changed||inspected,anatomy);
+    inspected=anatomy;
   }
   if(side==="left")mesh.scale.x=-1;
-  function pose(value,cup=0) {
-    for(let i=0;i<4;i++)mesh.morphTargetInfluences[i]=(1-cup)*Math.max(0,1-Math.abs(value-i-1));
-    mesh.morphTargetInfluences[4]=cup;
+  function pose(open,guide=0,pivot=0){
+    value=open;cup=guide;angle=pivot;
+  }
+  function follow(age,pivot){
+    pose(3+T.MathUtils.clamp(age/followTime,0,1),0,pivot);
   }
   function inspect(view,s,guide){
     const g=mesh.geometry,pos=g.attributes.position,out=pos.array;
@@ -208,5 +280,5 @@ export function buildHand(T,side,attached=false) {
     pose(4,cup);
   }
   if(!attached)pose(4);
-  return { mesh,pose,inspect,support,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
+  return { mesh,pose,follow,inspect,support,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
 }

@@ -2,18 +2,27 @@
 // second owner of the hand. The measured grip and head are read-only.
 // Longitudinal coordinate is 0 at the band, 1 at the elbow, 2 behind
 // the shoulder. The small changes in diameter make cloth gather at bends.
-export const cuffEnd=.091, steps=20;
+import { binary } from "./assets.js";
+import { skeleton,softTissue } from "./anatomy.js";
+const bones=await binary("arm-bones.bin");
+const landmarks=Array.from({length:4},(_,i)=>new Float32Array(bones,12+i*12,3));
+export const cuffEnd=.091, steps=28;
+const band=[[.039,.018,.030],[.043,.027,.037],[.046,.029,.038],
+  [.048,.030,.039],[.05,.03,.039],[.051,.029,.038],
+  [.083,.029,.037],[.084,.03,.038],[.087,.03,.038],[cuffEnd,.028,.035]];
 const rings=[
-  [.018,.029,.036],[.038,.031,.038],[.055,.031,.038],[.069,.03,.037],
-  [.09,.032,.038],[.14,.034,.040],[.21,.035,.041],[.33,.038,.044],
-  [.46,.043,.047],[.61,.048,.052],[.75,.05,.054],[.84,.053,.055],
-  [.9,.052,.053],[.95,.056,.055],[1,.054,.054],
-  [1.06,.056,.055],[1.12,.055,.055],[1.19,.057,.056],[1.34,.063,.061],
+  [.018,.026,.034],[.038,.026,.034],[.055,.026,.034],[.069,.026,.034],
+  [.09,.027,.035],[.14,.028,.036],[.21,.031,.038],[.33,.034,.041],
+  [.46,.038,.043],[.61,.042,.046],[.75,.043,.047],[.84,.042,.045],
+  [.9,.041,.043],[.95,.041,.042],[1,.042,.042],
+  [1.06,.043,.042],[1.12,.045,.044],[1.19,.047,.046],
+  [1.26,.049,.048],[1.31,.051,.051],[1.32,.057,.057],[1.34,.058,.058],
+  [1.37,.057,.058],[1.44,.061,.062],
   [1.5,.067,.066],[1.66,.071,.073],[1.82,.075,.077],[2,.078,.08],
   [2.08,.081,.081],[2.18,.087,.089],[2.29,.091,.094],[2.42,.095,.10],[2.48,.00001,.00001]
 ];
 // The closed shape at rest also supplies UVs when setting up the VBO.
-export const rest=rings.map(([u,a,b])=>[cuffEnd+u*.28,a,b]);
+export const rest=[...band,...rings.map(([u,a,b])=>[cuffEnd+u*.28,a,b])];
 
 export function cloth(g){
   g.fillStyle="#39404e";g.fillRect(512,474,512,550);
@@ -32,37 +41,65 @@ export function cloth(g){
     g.fillStyle="#965b37";g.fillRect(x,691,112,5);
     g.fillStyle="#c29564";g.fillRect(x,699,112,2);
   }
-  for(const [y,h,tint] of [[475,13,"#1b1b22"],[488,4,"#8b898b"],[500,9,"#a76734"],
-    [514,3,"#e2bb7c"],[613,7,"#895637"],[624,3,"#d09857"],[878,20,"#242431"]]){
+  // A short jersey ends above the elbow. Wrap a single continuous strip
+  // from the leather band to the hem, with a warmer patch at the joint.
+  const skin=g.createLinearGradient(0,474,0,762);
+  for(const [at,color] of [[0,"#774637"],[.042,"#ca8966"],[.41,"#d29a75"],
+    [.7,"#c98a69"],[.76,"#b8755a"],[.88,"#ce9271"],[.98,"#c78b68"],[1,"#905543"]])
+    skin.addColorStop(at,color);
+  g.fillStyle=skin;g.fillRect(512,474,512,289);
+  const shade=g.createLinearGradient(512,0,1024,0);
+  shade.addColorStop(0,"#ffd4ae33");shade.addColorStop(.5,"#84412c16");shade.addColorStop(1,"#ffd4ae33");
+  g.fillStyle=shade;g.fillRect(512,474,512,289);
+  let seed=83;
+  const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
+  for(let i=0;i<460;i++){
+    const x=512+rand()*512,y=483+rand()*268;
+    g.strokeStyle="rgba(81,42,26,"+(.03+rand()*.12)+")";
+    g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+1,y+2,x+rand()*4-2,y+2+rand()*3);g.stroke();
+  }
+  for(const [y,h,tint] of [[762,7,"#1b1b22"],[770,4,"#b27244"],[776,2,"#e2bb7c"],[878,20,"#242431"]]){
     g.fillStyle=tint;g.fillRect(512,y,512,h);
   }
 }
 
-// The hand uses relative morphs so the renderer can deform the sleeve in
-// place without resending a morph texture or touching the fingers.
-export function movingTail(T,g){
-  const first=g.attributes.position.count-(steps+1)*rings.length;
-  for(const key of ["position","normal"]){
-    const attr=g.attributes[key];
-    attr.setUsage(T.DynamicDrawUsage);
-    for(const shape of g.morphAttributes[key]){
-      for(let i=0;i<3*first;i++)shape.array[i]-=attr.array[i];
-      shape.array.fill(0,3*first);
-    }
-  }
-  g.morphTargetsRelative=true;
-  g.boundingSphere=new T.Sphere(new T.Vector3(),1.44);
-  return first;
+// Reuse the Lab bone meshes and attachment paths without its separate
+// camera and studio. Construct them only for the instrumented arm.
+function inspection(T,mesh){
+  const rig=ArmAnatomy.bind(bones),tissue=ArmTissue.create(true);
+  const bone=skeleton(T,rig),group=new T.Group();
+  group.name="Throwing arm anatomy";group.add(bone);mesh.add(group);
+  let soft;
+  // Keep the jersey attached to the player above the cutaway.
+  const g=mesh.geometry;
+  const hem=rings.findIndex(([u])=>u>=1.31);
+  const start=g.index.count-(rings.length-1-hem)*steps*6;
+  return (state,load,on)=>{
+    group.visible=on;
+    g.setDrawRange(on?start:0,Infinity);
+    if(!on)return;
+    rig.apply(state);
+    bone.geometry.attributes.position.needsUpdate=true;
+    bone.geometry.computeVertexNormals();
+    tissue.pose(state,{pull:load*130,drag:load*35,middle:load*70,ring:load*60});
+    if(!soft){soft=softTissue(T,tissue);group.add(soft.mesh);}
+    soft.draw("muscles");
+  };
 }
 
-export function trackedArm(T,mesh,side,first,frames){
+// The glove and cuff share a draw. Only upload the sleeve while the grip
+// is steady. Its first ring sits inside the palm, as in the Release Lab.
+export function trackedArm(T,mesh,side,first){
   const s=side==="left"?-1:1;
   const vector=()=>new T.Vector3();
   const wrist=vector(),axis=vector(),across=vector(),other=vector(),along=vector(),pole=vector();
-  const shoulder=vector(),collar=vector(),elbow=vector(),control=vector(),fore=vector(),ball=vector();
+  const shoulder=vector(),collar=vector(),elbow=vector(),joint=vector(),fore=vector(),ball=vector();
+  let inspect;
+  const upperDir=vector(),lateral=vector();
   const dir=vector(),n=vector(),offset=vector(),p=vector();
   const inverse=new T.Quaternion(),rotation=new T.Quaternion();
-  const layers=rings.map(([u,a,b])=>({u,a,b,c:vector()}));
+  const layers=rest.map(([y,a,b],i)=>({u:rings[i-band.length]?.[0]??0,
+    d:y-band[0][0],a,b,c:vector()}));
   const {position,normal}=mesh.geometry.attributes;
   const ca=[],sa=[];
   for(let i=0;i<=steps;i++){
@@ -72,35 +109,40 @@ export function trackedArm(T,mesh,side,first,frames){
   for(const row of layers){
     row.weave=ca.map((x,i)=>{
       const u=row.u;
+      if(!u)return {ripple:1,slope:0};
+      if(u<1.32){
+        // Muscles taper into long wrist tendons. The thumb-side ridge,
+        // flexors and extensors turn around the ulna at different radii.
+        const bell=(c,w)=>Math.exp(-(((u-c)/w)**2));
+        const side=sa[i],radial=Math.max(0,side),palm=Math.max(0,-x);
+        const ridge=.095*radial**6*bell(.66,.32);
+        const flex=.068*palm**4*bell(.54,.32);
+        const ext=.056*Math.max(0,x)**4*bell(.63,.28);
+        const cords=.017*(.5+.5*Math.cos(17*side))*x*x*bell(.12,.16);
+        const elbow=.095*Math.max(0,-side)**4*bell(1,.074);
+        const crease=-.085*radial**3*bell(.95,.06);
+        return {ripple:1+ridge+flex+ext+cords+elbow+crease,
+          slope:-.13*bell(.44,.36)+.10*bell(.86,.12),
+          grip:flex,flex:radial**3*bell(1.27,.17)*.08+crease};
+      }
       const fold=39*u+4*x,rib=76*u-5*sa[i];
       return {ripple:1+.017*Math.sin(fold)+.011*Math.sin(rib),
         slope:-row.a*(.66*Math.cos(fold)+.8*Math.cos(rib))/.28};
     });
   }
-  const joints=frames.map(({q,delta})=>{
-    const turn=rotation.fromArray(q);
-    return {p:new T.Vector3(.008,cuffEnd,.002).applyQuaternion(turn).add(p.fromArray(delta)),
-      axis:new T.Vector3(0,1,0).applyQuaternion(turn),a:new T.Vector3(1,0,0).applyQuaternion(turn)};
-  });
   function local(v){
     v.applyQuaternion(inverse);
     v.x*=s; // left and right use the same unmirrored mesh space
   }
-  function dress(eye,look,cover,headRight){
+  function dress(eye,look,cover,headRight,frame,changed,anatomy){
     if(!mesh.visible)return;
     inverse.copy(mesh.quaternion).invert();
-    const w=mesh.morphTargetInfluences;
-    wrist.set(0,0,0);axis.set(0,0,0);across.set(0,0,0);
-    let base=1;
-    for(let i=0;i<w.length;i++)base-=w[i];
-    for(let i=0;i<joints.length;i++){
-      const weight=i?w[i-1]:base;
-      if(!weight)continue;
-      const f=joints[i];
-      wrist.addScaledVector(f.p,weight);
-      axis.addScaledVector(f.axis,weight);across.addScaledVector(f.a,weight);
-    }
-    axis.normalize();
+    wrist.copy(frame.wrist);
+    axis.copy(frame.up);
+    across.copy(frame.across);
+    // Put the hinge just inside the strap. Palm pitch ends here, so a
+    // turning thumb cannot rotate a rigid extra length of forearm.
+    joint.copy(wrist).addScaledVector(axis,.012);
     // A glance at the screen or at the other hand should have little
     // effect on the inferred torso. Let the lane set most of its heading.
     // Use the head's right axis to keep heading stable when looking
@@ -116,36 +158,55 @@ export function trackedArm(T,mesh,side,first,frames){
     collar.add(eye).sub(mesh.position);
     local(collar);
     local(shoulder);
-    along.subVectors(shoulder,wrist);
+    along.subVectors(shoulder,joint);
     const d=along.length();
     if(d>.001)along.multiplyScalar(1/d);else along.copy(axis);
-    pole.set(s*.61,-.84,.67);
+    // Project the relaxed elbow (out, down and behind the torso) onto
+    // the circle where the two arm segments meet. Palm roll is a weak
+    // hint only. Dampen the pole if it lines up with the reach.
+    pole.set(s*.58*c+.82*sn,-.78,.82*c-s*.58*sn);
     local(pole);
-    pole.addScaledVector(axis,.77);
+    pole.addScaledVector(axis,.22);
     pole.addScaledVector(along,-pole.dot(along));
-    // The family of valid elbows is a circle. Bias toward the hip and
-    // back from the fingers. Smooth both the straight reach and the pole
-    // singularity, and let the estimated arm stretch on a long backswing.
-    const reach=Math.max(.27,d);
-    const length=.57;
-    const height=.5*Math.sqrt(Math.max(0,length*length-reach*reach));
-    const bend=height*(1-T.MathUtils.smoothstep(d,.46,.57));
-    pole.multiplyScalar(1/Math.sqrt(.01+pole.lengthSq()));
-    elbow.copy(wrist).addScaledVector(along,reach*.45).addScaledVector(pole,bend);
-    if(d<.27)shoulder.copy(wrist).addScaledVector(along,.27);
-    fore.subVectors(elbow,wrist);
-    const foreLength=fore.length();
-    fore.normalize();
-    control.copy(axis).lerp(fore,.32+.58*T.MathUtils.smoothstep(-axis.dot(fore),.06,.95))
-      .normalize().multiplyScalar(.39*foreLength).add(wrist);
+    pole.multiplyScalar(1/Math.sqrt(.045+pole.lengthSq()));
+    const reach=Math.max(.25,d);
+    if(d<reach)shoulder.copy(joint).addScaledVector(along,reach);
+    // Smooth the transition to full extension. Tracked hands can reach
+    // beyond a nominal arm, especially when the player leans forward.
+    const forearm=.265,upper=.305;
+    const slack=forearm+upper-reach;
+    const length=reach+.5*(slack+Math.hypot(slack,.046));
+    const radius=forearm*length/(forearm+upper);
+    const span=(reach*reach+radius*radius-(length-radius)**2)/(2*reach);
+    const bend=Math.sqrt(Math.max(0,radius*radius-span*span));
+    elbow.copy(joint).addScaledVector(along,span).addScaledVector(pole,bend);
+    fore.subVectors(elbow,joint).normalize();
+    upperDir.subVectors(shoulder,elbow).normalize();
+    lateral.set(s*c,0,-s*sn);local(lateral);
+    const state=ArmAnatomy.tracked(frame.hand,fore.toArray(),upperDir.toArray(),lateral.toArray(),landmarks,p.copy(shoulder).multiplyScalar(1000).toArray());
+    const load=frame.load;
+    const flex=Math.min(1,state.bend/.95);
+    // The radius turns with the palm, the ulna with the elbow. Carry
+    // the skin around that axis instead of rolling the whole upper arm.
+    const twist=Math.atan2(-Math.cos(state.pronation),-Math.sin(state.pronation));
+    elbow.fromArray(state.elbow).multiplyScalar(.001);
+    fore.subVectors(elbow,joint).normalize();
+    if(anatomy&&!inspect)inspect=inspection(T,mesh);
+    if(inspect)inspect(state,load,anatomy);
+
     if(cover?.visible){
       ball.copy(cover.position).sub(mesh.position);
       local(ball);
     }
-    for(const {u,c,a,b} of layers){
-      if(u<=1){
-        c.copy(wrist).multiplyScalar((1-u)*(1-u)).addScaledVector(control,2*u*(1-u))
-          .addScaledVector(elbow,u*u);
+    for(const {u,d,c,a,b} of layers){
+      if(u===0){
+        // A short rounded hinge through the band, then a straight radius
+        // and ulna all the way to the elbow.
+        const h=Math.max(0,1-d/.024);
+        c.copy(joint).addScaledVector(fore,d-.012)
+          .addScaledVector(fore,.012*h*h).addScaledVector(axis,-.012*h*h);
+      }else if(u<=1){
+        c.copy(joint).addScaledVector(fore,cuffEnd-band[0][0]-.012).lerp(elbow,u);
       }else if(u<1.78)c.lerpVectors(elbow,shoulder,u-1);
       else {
         // The rounded raglan seam starts about 7 cm before the joint.
@@ -156,7 +217,7 @@ export function trackedArm(T,mesh,side,first,frames){
       if(Math.abs(u-1)<.21){
         // Round the elbow instead of pinching the cloth to a corner.
         const k=.103*(1-Math.abs(u-1)/.21)**2;
-        c.addScaledVector(wrist,k*.5).addScaledVector(shoulder,k*.5).addScaledVector(elbow,-k);
+        c.addScaledVector(joint,k*.5).addScaledVector(shoulder,k*.5).addScaledVector(elbow,-k);
       }
       if(cover?.visible){
         offset.subVectors(c,ball);
@@ -167,7 +228,7 @@ export function trackedArm(T,mesh,side,first,frames){
         }
       }
     }
-    let k=first;
+    let k=first,previousTurn=0;
     for(let j=0;j<layers.length;j++){
       const {weave,c,a,b}=layers[j];
       dir.subVectors(layers[Math.min(j+1,layers.length-1)].c,j?layers[j-1].c:wrist);
@@ -177,9 +238,12 @@ export function trackedArm(T,mesh,side,first,frames){
         across.applyQuaternion(rotation);axis.copy(dir);
       }
       across.addScaledVector(axis,-across.dot(axis)).normalize();
+      const turn=twist*T.MathUtils.smoothstep(layers[j].u,0,1);
+      across.applyAxisAngle(axis,turn-previousTurn);previousTurn=turn;
       other.crossVectors(axis,across);
       for(let i=0;i<=steps;i++){
-        const {ripple,slope}=weave[i];
+        const w=weave[i],slope=w.slope;
+        const ripple=w.ripple+(w.grip||0)*load+(w.flex||0)*flex;
         p.copy(c).addScaledVector(across,ripple*a*ca[i]).addScaledVector(other,ripple*b*sa[i]);
         n.copy(across).multiplyScalar(b*ca[i]).addScaledVector(other,a*sa[i]).normalize()
           .addScaledVector(axis,slope).normalize();
@@ -188,7 +252,8 @@ export function trackedArm(T,mesh,side,first,frames){
     }
     for(const attr of [position,normal]){
       attr.clearUpdateRanges();
-      attr.addUpdateRange(3*first,3*(k-first));
+      const start=changed?0:first;
+      attr.addUpdateRange(3*start,3*(k-start));
       attr.needsUpdate=true;
     }
   }

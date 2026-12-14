@@ -60,7 +60,7 @@ function glass(T){
   return new T.Mesh(drilledBall(T),mat);
 }
 
-function skeleton(T,rig){
+export function skeleton(T,rig){
   const g=new T.BufferGeometry();
   const colour=new Float32Array(rig.position.length);
   const ivory=new T.Color(0xffe4bb);
@@ -121,7 +121,7 @@ function outline(T){
   return {mesh,draw};
 }
 
-function softTissue(T,tissue){
+export function softTissue(T,tissue){
   const g=new T.BufferGeometry(),zone=new Float32Array(tissue.owner.length);
   const highlight={value:0};
   for(let i=0;i<zone.length;i++){

@@ -1,5 +1,5 @@
 /*
- * Kinematics for the desktop anatomy view. Millimetres in the unmirrored
+ * Shared Release Lab and controller-driven arm kinematics. Millimetres in the unmirrored
  * grip frame. Each bone remains rigid. The skin, muscles and camera all
  * read the same sampled pose. No solver state or previous-frame history.
  */
@@ -36,7 +36,6 @@ const ArmAnatomy=(()=>{
     return Math.abs(a)<edge?a:Math.sign(a)*(edge+(limit-edge)*Math.tanh((Math.abs(a)-edge)/(limit-edge)));
   }
   function swingAxes(view,s,hand){
-    const {up,across,side}=hand;
     const inv=s.handQ.map((v,i)=>i<3?-v:v);
     function local(x,y,z){
       const v=B.rotate(inv,[view.hand==="left"?-x:x,y,z]);
@@ -49,6 +48,14 @@ const ArmAnatomy=(()=>{
     const t=s.t;
     const swing=.265+1.29*Math.tanh(view.speed*t/1.1);
     const back=local(.045,Math.cos(swing),Math.sin(swing));
+    const {proximal,dorsal,flex,deviation}=wristAxes(hand,back);
+    const elbowAxis=unit(project(local(1,.015,.045),proximal));
+    const bend=(18+10*Math.tanh((t-.04)*11))*rad;
+    const upper=add(scale(proximal,Math.cos(bend)),scale(cross(elbowAxis,proximal),-Math.sin(bend)));
+    const pronation=Math.atan2(dot(cross(elbowAxis,dorsal),proximal),dot(elbowAxis,dorsal));
+    return {proximal,dorsal,elbowAxis,upper,bend,pronation,flex,deviation};
+  }
+  function wristAxes({up,across,side},back){
     const f=soften(Math.atan2(dot(back,across),Math.max(.08,dot(back,up))),58*rad);
     const d=soften(Math.asin(Math.max(-1,Math.min(1,dot(back,side)))),24*rad);
     // A rounded envelope keeps an extreme bend about one axis from
@@ -59,17 +66,43 @@ const ArmAnatomy=(()=>{
     const flex=f*fraction,deviation=d*fraction;
     const line=add(scale(up,Math.cos(flex)),scale(across,Math.sin(flex)));
     const proximal=add(scale(line,Math.cos(deviation)),scale(side,Math.sin(deviation)));
-    const dorsal=carry(across,up,proximal);
-    const elbowAxis=unit(project(local(1,.015,.045),proximal));
-    const bend=(18+10*Math.tanh((t-.04)*11))*rad;
-    const upper=add(scale(proximal,Math.cos(bend)),scale(cross(elbowAxis,proximal),-Math.sin(bend)));
-    const pronation=Math.atan2(dot(cross(elbowAxis,dorsal),proximal),dot(elbowAxis,dorsal));
-    return {proximal,dorsal,elbowAxis,upper,bend,pronation,flex,deviation};
+    return {proximal,dorsal:carry(across,up,proximal),flex,deviation};
   }
-  function arm(view,s,hand,landmarks){
+
+  // The headset supplies a shoulder estimate and the controller anchors
+  // the hand. Solve the arm toward that shoulder in the same grip frame
+  // as the lens, without replaying its scripted pendulum over the player.
+  function tracked(hand,fore,upperGoal,outward,landmarks,shoulder){
+    const wrist=wristAxes(hand,fore);
+    const {proximal,dorsal}=wrist;
+    // Stabilise the hinge as the arm straightens. A little freedom to
+    // rotate the upper arm lets the elbow follow a tucked or wide swing.
+    const hinge=cross(upperGoal,fore);
+    const pole=project(add(outward,scale(hinge,1.35)),proximal);
+    const elbowAxis=length(pole)>.001?unit(pole):dorsal;
+    const front=cross(elbowAxis,proximal);
+    const bend=soften(Math.max(.035,Math.atan2(-dot(upperGoal,front),dot(upperGoal,proximal))),2.45);
+    const upper=add(scale(proximal,Math.cos(bend)),scale(front,-Math.sin(bend)));
+    const pronation=Math.atan2(dot(cross(elbowAxis,dorsal),proximal),dot(elbowAxis,dorsal));
+    const state=arm(hand,landmarks,{...wrist,elbowAxis,upper,bend,pronation});
+    // Wrist limits and the offset between the radial head and elbow
+    // change where the hinge ends up. Aim the humerus from this actual
+    // joint toward the shoulder without changing its length or roll.
+    const from=unit(sub(state.shoulder,state.elbow)),goal=sub(shoulder,state.elbow);
+    if(length(goal)>1){
+      const to=unit(goal),h=state.axes[26];
+      if(dot(from,to)>-.999){
+        state.axes[26]=frame(state.elbow,carry(h.x,from,to),carry(h.y,from,to));
+        state.shoulder=state.axes[26].at(...landmarks[2]);
+        state.bend=Math.acos(Math.max(-1,Math.min(1,dot(proximal,to))));
+      }
+    }
+    return state;
+  }
+  function arm(hand,landmarks,swing){
     const {q,up,across,side,thumbAxis}=hand;
     const axes=[];
-    const {proximal,dorsal,elbowAxis,upper,bend,pronation,flex,deviation}=swingAxes(view,s,hand);
+    const {proximal,dorsal,elbowAxis,upper,bend,pronation,flex,deviation}=swing;
     // Split the bend between the radiocarpal and midcarpal joints.
     // The proximal row follows less of the side bend. Pivoting both
     // rows about the wrist origin alone jams the scaphoid against
@@ -100,7 +133,7 @@ const ArmAnatomy=(()=>{
 
     // Each phalanx has an explicit dorsal surface and hinge axis. The
     // flexor and extensor insertions use these same coordinate frames.
-    for(const k of [1,5,10,15,20]){
+    if(q.length>1)for(const k of [1,5,10,15,20]){
       const n=k===1?3:4;
       for(let j=k;j<k+n;j++){
         const shaft=sub(q[j+1],q[j]),direction=unit(shaft);
@@ -135,7 +168,9 @@ const ArmAnatomy=(()=>{
       }
     }
     function pose(view,s,hand=Hand.skeleton(view,s)){
-      const state=arm(view,s,hand,landmarks);
+      return apply(arm(hand,landmarks,swingAxes(view,s,hand)));
+    }
+    function apply(state){
       for(let i=0,b=0;b<n;b++){
         const {x,y,z,origin}=state.axes[ranges[2*b]];
         for(;i<ranges[2*b+1];i++){
@@ -147,8 +182,8 @@ const ArmAnatomy=(()=>{
       }
       return state;
     }
-    return {pose,position,index,shade,joint,ranges,landmarks};
+    return {pose,apply,position,index,shade,joint,ranges,landmarks};
   }
-  return {bind,swingAxes,math:{add,sub,dot,cross,unit,scale,mix,length,frame,carry,project}};
+  return {bind,swingAxes,tracked,math:{add,sub,dot,cross,unit,scale,mix,length,frame,carry,project}};
 })();
 if(typeof module!=="undefined"&&module.exports)module.exports=ArmAnatomy;

@@ -66,7 +66,7 @@ button svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.6;stroke-li
 .how[open] summary{margin-bottom:9px;color:var(--pool)}
 .how input,.how select {accent-color:var(--pool)}
 .how label {display:block;font-size:13px;color:var(--dim);margin:9px 0}
-#release-mode,#player,#portrait {width:100%;display:block;margin-top:5px;color:white;font-size:13px}
+#release-mode,#arm-view,#player,#portrait {width:100%;display:block;margin-top:5px;color:white;font-size:13px}
 #setup-sheet .restore {display:inline-block;margin:0 0 0 5px;color:var(--pool)}
 #restore{width:1px;opacity:0}
 #offline{display:block;color:#90b4ad}
