@@ -368,11 +368,14 @@ const modes = [
 // session must still save the player's regular choice of release.
 if (!modes.some(m => m.id === grip.mode)) grip.mode = "trigger";
 const startOptions=new URLSearchParams(location.search||document.documentElement.dataset.preview);
-let releaseMode=startOptions.get("release")==="thumb"?"thumb":grip.mode;
-const vrLabel=()=>releaseMode==="thumb"?"Enter VR · Thumb lift":"Enter VR";
+const releaseTrial=startOptions.get("release");
+let releaseMode=releaseTrial==="thumb"?"thumb":releaseTrial==="two"?"fingers":grip.mode;
+const twoTrial=()=>releaseTrial==="two"&&releaseMode==="fingers";
+const vrLabel=()=>twoTrial()?"Enter VR · Two hands":releaseMode==="thumb"?"Enter VR · Thumb lift":"Enter VR";
+const twoTips="Hold the throwing trigger first. Cup the ball with the other trigger held. Sweep the guide hand away, then ease off the throwing trigger. Keep both controllers secure.";
 function showGrip() {
   byId("release-mode").value = releaseMode;
-  byId("release-tip").textContent = modes.find(m => m.id === releaseMode).blurb;
+  byId("release-tip").textContent = twoTrial()?twoTips:modes.find(m => m.id === releaseMode).blurb;
 }
 function setMode(mode) {
   hold.retry=null;
@@ -478,8 +481,8 @@ byId("venue").onchange = e => {
   if ((phase !== "ready" || match.games.some(g => g.rolls.length)) && !confirm("Change centers? Resume from the last saved delivery.")) {
     e.target.value = venues.indexOf(venue); return;
   }
-  const trial=releaseMode==="thumb"&&startOptions.get("release")==="thumb";
-  location.search = "?center=" + e.target.value + (trial?"&release=thumb":"");
+  const trial=twoTrial()||(releaseMode==="thumb"&&releaseTrial==="thumb");
+  location.search = "?center=" + e.target.value + (trial?"&release="+releaseTrial:"");
 };
 
 // League conditions are temporary. Preserve the free-play bag and multiplayer setup.
@@ -686,7 +689,7 @@ function pages() {
           releaseMode === "roll" ? "1   Wear the strap. A light tick marks thumb lift. Opening both at once cancels.\n" :
           "1   Wear the strap. Hold the handle securely. Take the ball with the index trigger.\n") +
           "2   Relax your arm by your thigh. Hold still and tap B or Y on the free hand. Feel the pulse. The gold rod should run across the lane.\n" +
-          "3   Swing toward an arrow. Turn slightly from your straight grip for hook. For two hands, hold the other trigger against the ball.\n" +
+          "3   For two hands, grip with the throwing hand first. Cup with the other trigger held. Sweep the guide hand away before release.\n" +
           "Wrist fit    Left " + (Number.isFinite(grip.left) ? "set" : "default") + "    ·    Right " + (Number.isFinite(grip.right) ? "set" : "default")},
         {button:"Reset both wrists", click:resetGrip}
       ], note:"Thumbstick moves you. Click to face the pins. A / X closes the menu. B / Y changes the replay camera. Outside Roll off it also shows oil when empty-handed." },
@@ -946,6 +949,7 @@ function updateHold(t) {
         if(hold.retry){hold.retry=null;drawStats();}
         hold.finish=null;
         hold.stage = "thumb"; hold.thumbAt = null; hold.opening={angle:0,pose:0};
+        hands.left.glove.resetGuide(); hands.right.glove.resetGuide();
         holder = side; lastSupport = -10; hold.pending = null; hold.since = t;
         Release.reset(tracker);
         buzz(h, 0.6, 60);
@@ -1069,7 +1073,7 @@ function updateHold(t) {
   hands[released].exitPivot=r.angle;
   const hand=hands[released];
   hand.exitRoll=hand.glove.roll.exit(r.handPose,r.angle,
-    pending.twoHanded||releaseMode==="fingers"?0:Math.max(0,-hand.swing[2]));
+    releaseMode==="fingers"&&!pending.twoHanded?0:Math.max(0,-hand.swing[2]),pending.twoHanded);
   hold.thrower = released;
   // The bowler up is whichever hand they just threw with: boards, pocket and coaching follow it.
   const seat = Match.next(match).seat;
@@ -1259,8 +1263,13 @@ function poseBall(t) {
     const b = sim.ball;
     quat.set(b.qx,b.qy,b.qz,b.qw);
     const h=hands[hold.thrower];
-    if(h&&t!==undefined)h.glove.roll.free(h.exitRoll,Math.max(0,t-h.separated),quat);
-    alley.setBall(sim.ballCenter(tmp),quat);
+    const centre=sim.ballCenter(tmp);
+    if(h&&t!==undefined&&h.separated!==undefined){
+      h.glove.roll.free(h.exitRoll,Math.max(0,t-h.separated),quat);
+      const other=hands[hold.thrower==="right"?"left":"right"];
+      other.glove.guide(t,centre,false);
+    }
+    alley.setBall(centre,quat);
   } else if (holder) {
     const h = hands[holder];
     const angle=hold.opening.angle;
@@ -1269,12 +1278,20 @@ function poseBall(t) {
     if (tmp[1]<ballSpec.radius) h.mesh.position.y+=ballSpec.radius-tmp[1];
     tmp[1]=Math.max(ballSpec.radius,tmp[1]);
     heldBallQuat(holder,h.quat,quat,angle);
-    if(t!==undefined&&h.tracked&&releaseMode!=="fingers"&&t-lastSupport>=.25){
-      h.glove.roll.held(tmp,quat,hold.opening.pose,-h.swing[2]);
+    const supported=t-lastSupport<.25;
+    if(t!==undefined&&h.tracked&&(releaseMode!=="fingers"||supported)){
+      h.glove.roll.held(tmp,quat,hold.opening.pose,-h.swing[2],supported);
     }
     alley.setBall(tmp,quat);
     const guide=hands[holder==="right"?"left":"right"];
-    if(guide.tracked && (guide.trigger>.5||guide.squeeze>.5))guide.glove.support(tmp);
+    if(t!==undefined&&h.tracked&&guide.tracked){
+      // The controller can stay squeezed throughout the delivery. Estimate
+      // time to the low point from the slope of the descending swing.
+      // This cue only opens the visible guide, never releases the ball.
+      const peel=supported&&t-hold.since>.18&&h.hasVelocity?
+        FingerLift.guidePeel(-h.swing[2],h.swing[1],ballSpec.radius):0;
+      guide.glove.guide(t,tmp,guide.trigger>.5||guide.squeeze>.5,peel);
+    }else guide.glove.resetGuide();
     // The axis the ball would roll about if let go now, as the release will read the hand.
     axisRod.visible = h.speed<.4 && releaseMode!=="roll";
     axisRod.position.set(tmp[0], tmp[1], tmp[2]);

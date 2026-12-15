@@ -185,11 +185,30 @@ const FingerLift = (function () {
 
   // The open shape tucks the thumb towards the palm. During withdrawal
   // keep enough radial clearance to move it outside a solid sphere.
+  // Guide timing follows travel distance, independently of the thumb.
+  // The Lab has a known exit. For live motion estimate the low point
+  // from the descending tangent of a roughly arm-length arc.
+  function guideLead(speed,radius){
+    return clamp(1.65*finish(speed,radius),.037,.067);
+  }
+  function guidePeel(forward,vertical,radius){
+    if(forward<=1.5)return 0;
+    const weight=clamp((forward-1.5)/1.5,0,1);
+    const untilLow=-.65*vertical/(forward*forward);
+    return clamp(guideLead(forward,radius)-untilLow,0,.086)*weight*weight*(3-2*weight);
+  }
+  function guideShape(age){
+    function ease(duration){
+      const x=clamp(age/duration,0,1);
+      return x*x*(3-2*x);
+    }
+    return {cup:1-ease(.058),clear:ease(.086)};
+  }
   const holdDistance=reference.radius+.012;
   function guideDistance(cup){
     return holdDistance+.019*(1-cup);
   }
 
-  return { holdDistance, guideDistance, pads, pulseBias, gapLimit, wristFrame, gripInertia, inertia, effortScale, load, impulse, rateAt, angleAt, estimate, finish, opening, thumbOpening, pivot };
+  return { holdDistance, guideDistance, guideLead, guidePeel, guideShape, pads, pulseBias, gapLimit, wristFrame, gripInertia, inertia, effortScale, load, impulse, rateAt, angleAt, estimate, finish, opening, thumbOpening, pivot };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = FingerLift;

@@ -238,17 +238,20 @@ function deliveryRoll(T,mesh,side,grip){
   const centre=new T.Vector3(),shift=new T.Vector3(),wrist=new T.Vector3();
   const zero=[0,0,0],id=[0,0,0,1];
   const {smoothstep,clamp}=T.MathUtils;
-  function pitch(q,pose,speed){
+  function pitch(q,pose,speed,twoHanded){
     // Only assist the forward swing. Count any pitch already supplied
     // by the bowler, and taper out for a nearly horizontal handle.
     const {x,y,z,w}=q;
     const up=1-2*(x*x+z*z),back=sign*2*(x*y+w*z);
     const measured=Math.atan2(back,Math.max(.1,up));
     const goal=.24+.38*smoothstep(pose,0,2)+.32*smoothstep(pose,2,3);
-    return clamp(goal-measured,0,1.12)*smoothstep(speed,1,4)*smoothstep(up,.15,.72);
+    // A supported hand starts cupped behind the ball. Leave room
+    // for the guide and for the player's own turn through the bottom.
+    const target=twoHanded ? .48+.16*smoothstep(pose,2,3):goal;
+    return clamp(target-measured,0,twoHanded ? .68:1.12)*smoothstep(speed,1,4)*smoothstep(up,.15,.72);
   }
-  function held(centreWorld,ballQ,pose,speed){
-    const a=pitch(mesh.quaternion,pose,speed);
+  function held(centreWorld,ballQ,pose,speed,twoHanded=false){
+    const a=pitch(mesh.quaternion,pose,speed,twoHanded);
     grip.frame.reach=smoothstep(a,0,.36);
     if(!a)return;
     local.setFromAxisAngle(axis,a);
@@ -259,9 +262,9 @@ function deliveryRoll(T,mesh,side,grip){
     mesh.quaternion.multiply(local);
     ballQ.premultiply(world);
   }
-  function exit(q,angle,speed){
+  function exit(q,angle,speed,twoHanded=false){
     const pose=new T.Quaternion().fromArray(q);
-    const amount=pitch(pose,3,speed);
+    const amount=pitch(pose,3,speed,twoHanded);
     const direction=axis.clone().applyQuaternion(pose);
     const centre=Release.ballCenter(zero,id,side,[],angle);
     return {amount,direction,centre};
@@ -327,22 +330,58 @@ export function buildHand(T,side,attached=false) {
     return frame;
   }
   const outward=new T.Vector3(),normal=new T.Vector3(),align=new T.Quaternion();
-  // Project a nearby support grip onto the solid cover. Only the displayed
-  // glove changes. Keep raw controller poses for tracking and launch.
-  function support(centre){
+  const sign=side==="left"?-1:1;
+  // Project a nearby support grip onto the solid cover. Never feed a
+  // projected pose back into tracking, the support timer or the launch.
+  function support(centre,peel=0){
     normal.fromArray(centre).multiplyScalar(-1).add(mesh.position);
     const d=normal.length();
     if(d<1e-5||d>=.222)return;
+    const {smoothstep}=T.MathUtils;
     normal.multiplyScalar(1/d);
-    const fit=1-T.MathUtils.smoothstep(d,.167,.222);
-    const cup=1-T.MathUtils.smoothstep(d,FingerLift.holdDistance+.006,.179);
-    outward.set(side==="left"?-1:1,0,0).applyQuaternion(mesh.quaternion);
+    const fit=1-smoothstep(d,.167,.222);
+    const shape=FingerLift.guideShape(peel);
+    const cup=(1-smoothstep(d,FingerLift.holdDistance+.006,.179))*shape.cup;
+    // Open the fingers first. Then clear the side of the ball. The
+    // bowler supplies the rest of the sweep with the other controller.
+    const clear=shape.clear*fit;
+    normal.x+=sign*.38*clear;normal.y+=.18*clear;
+    normal.normalize();
+    outward.set(sign,0,0).applyQuaternion(mesh.quaternion);
     align.setFromUnitVectors(outward,normal).multiply(mesh.quaternion);
     mesh.quaternion.slerp(align,fit);
-    const contact=Math.max(d,FingerLift.guideDistance(cup));
-    mesh.position.addScaledVector(normal,contact-d);
+    const contact=Math.max(d,FingerLift.guideDistance(cup)+.035*clear);
+    mesh.position.fromArray(centre).addScaledVector(normal,contact);
     pose(4,cup);
   }
+  // Releasing the guide trigger starts the peel. Keep fitting against
+  // the moving cover until the tracked palm clears it, including the
+  // first free frames. Never carry a contact across tracking loss.
+  const residual=new T.Quaternion(),rawInverse=new T.Quaternion();
+  let lastTouch=-Infinity,lastPeel=0,lastFit=-Infinity;
+  function resetGuide(){lastTouch=lastFit=-Infinity;lastPeel=0;}
+  function guide(t,centre,pressed,peel=0){
+    if(!mesh.visible||t<lastTouch){resetGuide();return;}
+    const d=normal.fromArray(centre).distanceTo(mesh.position);
+    const age=t-lastFit;
+    if(d<1e-5||(d>=.222&&age>=.058)){resetGuide();return;}
+    if(pressed&&d<.222){
+      lastTouch=t;
+      lastPeel=peel;
+    }else if(!Number.isFinite(lastTouch))return;
+    rawInverse.copy(mesh.quaternion).invert();
+    support(centre,lastPeel+(t-lastTouch));
+    if(d<=.167){
+      residual.copy(mesh.quaternion).multiply(rawInverse);
+      lastFit=t;
+    }else if(age<.058){
+      // Fast withdrawals cross the fitting band in a frame. Keep
+      // following the controller and blend out the wrist correction
+      // over time as well as distance.
+      align.copy(residual).multiply(rawInverse.invert());
+      mesh.quaternion.slerp(align,1-T.MathUtils.smoothstep(age,0,.058));
+    }
+  }
   if(!attached)pose(4);
-  return { mesh,pose,follow,roll,inspect,support,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
+  return { mesh,pose,follow,roll,inspect,support,guide,resetGuide,dress,setHolding(on,thumbUp) { pose(on ? (thumbUp?2:0):4); } };
 }

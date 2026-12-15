@@ -315,12 +315,11 @@ const ReleaseStudy = (function(){
     const wristAxis=w&&Math.hypot(...w)>1e-8?scale(w,1/Math.hypot(...w)):axis;
     // The other hand cups the front quadrant. It clears before finger exit
     // and decelerates on its own arc. Neither path supplies a second impulse.
-    const supportTime=lift.twoHanded?-clamp(1.65*L.finish(incomingSpeed,ball.radius),.037,.067):null;
+    const supportTime=lift.twoHanded?-L.guideLead(incomingSpeed,ball.radius):null;
     const guideAxis=[-s,0,0];
     function guidePose(t){
       const elapsed=Math.max(0,t-supportTime);
-      const clear=smooth(elapsed/.086);
-      const cup=1-smooth(elapsed/.058);
+      const {clear,cup}=L.guideShape(elapsed);
       const n=[-s*(.52+.37*clear),.31+.18*clear,-.83+.47*clear];
       const radial=scale(n,1/Math.hypot(...n));
       const turn=B.orientation({spinAxis:guideAxis},...radial);
